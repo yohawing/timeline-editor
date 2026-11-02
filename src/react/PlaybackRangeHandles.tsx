@@ -1,3 +1,4 @@
+import { TimelineTooltip } from "./TimelineTooltip";
 import { useRef } from "react";
 import type { TimeRange } from "../core/contracts";
 
@@ -22,7 +23,7 @@ export function PlaybackRangeHandles({ range, viewStart, scale, scrollLeft, widt
     if ((x < 0 || x > width) && drag.current?.edge !== edge) return null;
     const label = `Playback range ${edge}`;
     const value = displayMode === "frames" ? `${Math.round(range[edge] * fps)} f` : `${range[edge].toFixed(2)} s`;
-    return <div key={edge} role="slider" tabIndex={0} aria-label={label} aria-orientation="horizontal" aria-valuenow={range[edge]}
+    return <TimelineTooltip key={edge}><div role="slider" tabIndex={0} aria-label={label} aria-orientation="horizontal" aria-valuenow={range[edge]}
       aria-valuetext={value} title={`${label}: ${value} · Drag or Left/Right · Hold Alt during drag to bypass snapping`}
       className={`timeline-editor__playback-handle timeline-editor__playback-handle--${edge}`}
       style={{ left: Math.max(3, Math.min(width - 9, x - (edge === "end" ? 8 : 0))) }}
@@ -51,6 +52,6 @@ export function PlaybackRangeHandles({ range, viewStart, scale, scrollLeft, widt
           const next = change(range, edge, range[edge] + (event.key === "ArrowLeft" ? -1 : 1) / fps);
           if (next.start !== range.start || next.end !== range.end) onChange(next);
         }
-      }} />;
+      }} /></TimelineTooltip>;
   })}</>;
 }

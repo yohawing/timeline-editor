@@ -1,3 +1,4 @@
+import { TimelineTooltip } from "./TimelineTooltip";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 
 /** Shared numeric editor for toolbar values and settings inputs. */
@@ -27,14 +28,14 @@ export function EditableNumber({ value, getValue, display, label, inputLabel = l
     setWidth(button.getBoundingClientRect().width);
     setEditing(true);
   };
-  if (inline && !editing) return <button ref={buttonRef} type="button" className={className}
+  if (inline && !editing) return <TimelineTooltip><button ref={buttonRef} type="button" className={className}
     disabled={disabled} title={title} aria-label={label}
     onClick={event => begin(event.currentTarget)}
     onKeyDown={event => {
       if (event.key === "Enter" || event.key === "F2") {
         event.preventDefault(); event.stopPropagation(); begin(event.currentTarget);
       }
-    }}>{display}</button>;
+    }}>{display}</button></TimelineTooltip>;
   return <input ref={input} className={inputClassName} type="number" step={step}
     style={inline && width ? { width, minWidth: width, maxWidth: width, boxSizing: "border-box" } : undefined}
     aria-label={inputLabel} disabled={disabled} value={draft}

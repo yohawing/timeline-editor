@@ -50,15 +50,15 @@ it.each([false, true])("moves before the view only when opted in: %s", (allowMov
   const { result, unmount } = renderHook(() => useClipEditing({ editing, dataSource: { ...source, getItems: query => clip.range.end >= query.range.start && clip.range.start <= query.range.end ? [clip] : [] }, viewport: { current: element }, scale: 100, rowHeight: 26,
     range: { start: 0, end: 10 }, fps: 30, snap: true, scrollLeft: 0, width: 1000 }));
   const pointer = (clientX: number) => ({ button: 0, pointerId: 1, clientX, clientY: 10, target: element, currentTarget: element, preventDefault() {}, stopPropagation() {} }) as unknown as import("react").PointerEvent<HTMLDivElement>;
-  act(() => result.current.renderClip(clip, 0)!.props.onPointerDown(pointer(200)));
-  act(() => result.current.renderClip(clip, 0)!.props.onPointerMove(pointer(-100)));
-  act(() => result.current.renderClip(clip, 0)!.props.onPointerUp(pointer(-100)));
+  act(() => result.current.renderClip(clip, 0)!.props.children.props.onPointerDown(pointer(200)));
+  act(() => result.current.renderClip(clip, 0)!.props.children.props.onPointerMove(pointer(-100)));
+  act(() => result.current.renderClip(clip, 0)!.props.children.props.onPointerUp(pointer(-100)));
   expect(editing.onMoveClip).toHaveBeenLastCalledWith(clip.id, row.id, allowMoveBeforeRange ? -3 : 0);
   if (allowMoveBeforeRange) {
     clip.range = { start: -3, end: 7 };
-    act(() => result.current.renderClip(clip, 0)!.props.onPointerDown(pointer(100)));
-    act(() => result.current.renderClip(clip, 0)!.props.onPointerMove(pointer(200)));
-    act(() => result.current.renderClip(clip, 0)!.props.onPointerUp(pointer(200)));
+    act(() => result.current.renderClip(clip, 0)!.props.children.props.onPointerDown(pointer(100)));
+    act(() => result.current.renderClip(clip, 0)!.props.children.props.onPointerMove(pointer(200)));
+    act(() => result.current.renderClip(clip, 0)!.props.children.props.onPointerUp(pointer(200)));
     expect(editing.onMoveClip).toHaveBeenLastCalledWith(clip.id, row.id, -2);
     act(() => result.current.onKeyDown({ key: "ArrowLeft", ctrlKey: true, preventDefault() {}, stopPropagation() {} } as import("react").KeyboardEvent));
     expect(editing.onMoveClip).toHaveBeenLastCalledWith(clip.id, row.id, -3 - 1 / 30);

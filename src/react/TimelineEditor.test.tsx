@@ -695,3 +695,23 @@ it("persists the auto-scroll setting through the host view-state callback", () =
   fireEvent.click(checkbox);
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ autoScroll: false }));
 });
+
+
+it("uses host tooltips without native titles and preserves transport/editing", () => {
+  const playback = controller({ looping: true, loopRange: { start: 2, end: 5 } });
+  const view = render(<TimelineEditor dataSource={source()} playbackController={playback}
+    slots={{ tooltip: (content, child) => <span data-host-tooltip={content}>{child}</span> }} />);
+  expect(view.container.querySelector("[title]")).toBeNull();
+  const play = screen.getByRole("button", { name: "Play" });
+  expect(play.parentElement?.getAttribute("data-host-tooltip")).toContain("Play / Pause");
+  fireEvent.click(play);
+  expect(playback.dispatch).toHaveBeenCalledWith({ type: "play", target });
+  fireEvent.click(screen.getByRole("button", { name: "Playback rate" }));
+  const input = screen.getByRole("spinbutton", { name: "Playback rate" });
+  fireEvent.change(input, { target: { value: "0.5" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(playback.dispatch).toHaveBeenCalledWith({ type: "setRate", rate: 0.5, target });
+  expect(view.container.querySelector('[data-host-tooltip="Clear loop range"]')).not.toBeNull();
+  view.rerender(<TimelineEditor dataSource={source()} playbackController={playback} />);
+  expect(screen.getByRole("button", { name: "Play" }).getAttribute("title")).toContain("Play / Pause");
+});
