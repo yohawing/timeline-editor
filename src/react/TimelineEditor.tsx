@@ -292,6 +292,11 @@ function samePlaybackSnapshot(left: TimelinePlaybackSnapshot, right: TimelinePla
     left.sampledAtUnixMs === right.sampledAtUnixMs;
 }
 
+/** Equal in everything but the sampled clock (`time`, `sampledAtUnixMs`). */
+function sameUnlessClockAdvanced(left: TimelinePlaybackSnapshot, right: TimelinePlaybackSnapshot): boolean {
+  return samePlaybackSnapshot(left, { ...right, time: left.time, sampledAtUnixMs: left.sampledAtUnixMs });
+}
+
 function roundedRect(
   context: CanvasRenderingContext2D,
   x: number,
@@ -582,11 +587,32 @@ export function TimelineEditor({
     playbackSnapshotCacheRef.current = { source, snapshot };
     return snapshot;
   }, [playbackController]);
+  /**
+   * While playing, a host typically re-samples its clock several times a
+   * second (the local controller every 100 ms). Those samples only move the
+   * playhead and the time readout, which the rAF loop below already projects
+   * and writes through refs, so they do not re-render the editor: the
+   * rendered snapshot keeps the previous object until something other than
+   * `time` / `sampledAtUnixMs` changes. Callers that need the newest sample
+   * read `latestPlaybackSnapshot()`.
+   */
+  const renderedPlaybackRef = useRef<{ controller: TimelinePlaybackController | undefined; snapshot: TimelinePlaybackSnapshot }>({ controller: undefined, snapshot: EMPTY_PLAYBACK });
+  const readRenderedPlaybackSnapshot = useCallback(() => {
+    const latest = readPlaybackSnapshot();
+    const rendered = renderedPlaybackRef.current;
+    if (rendered.controller === playbackController && rendered.snapshot !== latest &&
+        rendered.snapshot.playing && latest.playing && sameUnlessClockAdvanced(rendered.snapshot, latest)) {
+      return rendered.snapshot;
+    }
+    renderedPlaybackRef.current = { controller: playbackController, snapshot: latest };
+    return latest;
+  }, [playbackController, readPlaybackSnapshot]);
   const playbackSnapshot = useSyncExternalStore(
     useCallback((listener) => playbackController?.subscribe(listener) ?? (() => undefined), [playbackController]),
-    readPlaybackSnapshot,
-    readPlaybackSnapshot,
+    readRenderedPlaybackSnapshot,
+    readRenderedPlaybackSnapshot,
   );
+  const latestPlaybackSnapshot = readPlaybackSnapshot;
   const dataRange = useMemo(() => safeRange(dataSource), [dataSource, revision]);
   const [viewExtent, setViewExtent] = useState<TimeRange | null>(() => isFiniteTimeRange(initialViewState?.viewExtent) && initialViewState!.viewExtent!.end > initialViewState!.viewExtent!.start ? initialViewState!.viewExtent! : null);
   const range = useMemo(() => allowViewOutsideRange ? ({ start: Math.min(dataRange.start, viewExtent?.start ?? dataRange.start), end: Math.max(dataRange.end, viewExtent?.end ?? dataRange.end) }) : dataRange, [dataRange, viewExtent, allowViewOutsideRange]);
@@ -767,7 +793,13 @@ export function TimelineEditor({
     };
   }, []);
 
-  const time = playbackController && playbackSnapshot.available ? playbackSnapshot.time : localTime;
+  // The rendered snapshot may hold an older clock sample while playing; render
+  // and act on the newest sample, as when every sample re-rendered.
+  const readTime = useCallback(
+    () => playbackController && playbackSnapshot.available ? latestPlaybackSnapshot().time : localTime,
+    [latestPlaybackSnapshot, localTime, playbackController, playbackSnapshot.available],
+  );
+  const time = readTime();
   const canTransport = Boolean(playbackController && playbackSnapshot.available);
   const rowCountValue = dataSource.getRowCount();
   const rowCount = Number.isFinite(rowCountValue) ? Math.max(0, Math.floor(rowCountValue)) : 0;
@@ -872,8 +904,9 @@ export function TimelineEditor({
     }
     timelineViewportRef.current?.focus();
     pointerIdRef.current = event.pointerId;
-    scrubOriginRef.current = time;
-    scrubPreviewRef.current = time;
+    const startTime = readTime();
+    scrubOriginRef.current = startTime;
+    scrubPreviewRef.current = startTime;
     event.currentTarget.setPointerCapture(event.pointerId);
     setScrubbing(true);
     scrubWasPlayingRef.current = Boolean(playbackController && playbackSnapshot.available && playbackSnapshot.playing);
@@ -881,7 +914,7 @@ export function TimelineEditor({
       dispatchSafely(playbackController, { type: "pause", target: commandTarget }, onDiagnostic);
     }
     seekFromClientX(event.clientX, event.altKey);
-  }, [commandTarget, onDiagnostic, playbackController, playbackSnapshot.available, playbackSnapshot.playing, seekFromClientX, time, itemEditing, hitItem, dataSource, pixelsPerSecond, range.start, revision]);
+  }, [commandTarget, onDiagnostic, playbackController, playbackSnapshot.available, playbackSnapshot.playing, seekFromClientX, readTime, itemEditing, hitItem, dataSource, pixelsPerSecond, range.start, revision]);
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = editDrag.current;
@@ -943,12 +976,12 @@ export function TimelineEditor({
     }
   }, [commandTarget, fps, onDiagnostic, playbackController, playbackSnapshot.available, playbackRange]);
 
-  const currentReadoutTime = () => playbackController && playbackSnapshot.available ? projectTimelinePlaybackTime(playbackSnapshot) : time;
+  const currentReadoutTime = () => playbackController && playbackSnapshot.available ? projectTimelinePlaybackTime(latestPlaybackSnapshot()) : time;
 
   const stepFrame = useCallback((direction: -1 | 1) => {
-    const stepped = resolveTimelineSeekTime(time + direction / fps, playbackRange, "frame-snap", fps);
+    const stepped = resolveTimelineSeekTime(readTime() + direction / fps, playbackRange, "frame-snap", fps);
     seekTo(stepped);
-  }, [fps, playbackRange, seekTo, time]);
+  }, [fps, playbackRange, seekTo, readTime]);
 
   /** Editing shortcuts stay local; transport/view shortcuts can be shared with the host. */
   const onViewportKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
@@ -1109,7 +1142,7 @@ export function TimelineEditor({
     if (!playbackController || !playbackSnapshot.available || !playbackSnapshot.playing || typeof requestAnimationFrame === "undefined") return;
     let frame = 0;
     const tick = () => {
-      const nextTime = projectTimelinePlaybackTime(playbackSnapshot);
+      const nextTime = projectTimelinePlaybackTime(latestPlaybackSnapshot());
       updatePlayhead(nextTime);
       const element = timelineViewportRef.current;
       // Page only when the head leaves the visible area. Keep zoom and vertical scroll.
@@ -1131,7 +1164,7 @@ export function TimelineEditor({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playbackController, playbackSnapshot, updatePlayhead, autoScroll, scrubbing, playbackRangePreview, clipEditing.indicator, pixelsPerSecond, playbackRange.end, allowViewOutsideRange, duration, applyView]);
+  }, [playbackController, playbackSnapshot, latestPlaybackSnapshot, updatePlayhead, autoScroll, scrubbing, playbackRangePreview, clipEditing.indicator, pixelsPerSecond, playbackRange.end, allowViewOutsideRange, duration, applyView]);
 
   const viewRef = useRef<{ pixelsPerSecond: number; duration: number; width: number }>({ pixelsPerSecond, duration, width: viewport.width });
   viewRef.current = { pixelsPerSecond, duration, width: viewport.width };
