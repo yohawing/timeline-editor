@@ -1,3 +1,4 @@
+import { TimelineTooltip } from "./TimelineTooltip";
 import { useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { ClipId, RowId, TimeRange, TimelineClip, TimelineDataSource } from "../core/contracts";
 
@@ -126,7 +127,7 @@ export function useClipEditing({ editing, dataSource, viewport, scale, rowHeight
         if (offset > 0 && offset < duration) loopLines.push(x + offset * scale - left);
       }
     }
-    return <div key={clip.id} role="button" tabIndex={0} aria-label={`Clip ${clip.label}`} aria-pressed={editing.selectedClipId === clip.id}
+    return <TimelineTooltip key={clip.id}><div role="button" tabIndex={0} aria-label={`Clip ${clip.label}`} aria-pressed={editing.selectedClipId === clip.id}
       data-clipped-start={left > x || undefined} data-clipped-end={right < x + duration * scale || undefined}
       data-clip-id={clip.id} data-start={start} data-end={start + duration} data-row-id={moving?.rowId ?? clip.rowId}
       className={`timeline-editor__editable-clip${clip.disabled ? " is-disabled" : ""}${editing.selectedClipId === clip.id ? " is-selected" : ""}`}
@@ -170,10 +171,10 @@ export function useClipEditing({ editing, dataSource, viewport, scale, rowHeight
       }} onPointerCancel={cancel} onLostPointerCapture={() => { if (drag.current) cancel(); }}>
       <span>{clip.label}{clip.loop ? " ↻" : ""}</span>
       {loopLines.map(left => <i key={left} aria-hidden="true" className="timeline-editor__clip-loop-boundary" style={{ left }} />)}
-      {editing.onResizeClip && left === x && <i className="timeline-editor__trim timeline-editor__trim--start" data-trim-edge="start" title="Trim clip start" />}
-      {editing.onResizeClip && right === x + duration * scale && <i className="timeline-editor__trim timeline-editor__trim--end" data-trim-edge="end" title="Trim clip end" />}
+      {editing.onResizeClip && left === x && <TimelineTooltip><i className="timeline-editor__trim timeline-editor__trim--start" data-trim-edge="start" title="Trim clip start" /></TimelineTooltip>}
+      {editing.onResizeClip && right === x + duration * scale && <TimelineTooltip><i className="timeline-editor__trim timeline-editor__trim--end" data-trim-edge="end" title="Trim clip end" /></TimelineTooltip>}
       {peaks && <svg className="timeline-editor__waveform" aria-label="Audio waveform" viewBox={`0 0 ${visibleWidth} 40`} preserveAspectRatio="none"><path d={path.join("")} /></svg>}
-    </div>;
+    </div></TimelineTooltip>;
   };
   const rowIndex = preview ? dataSource.getRows({ start: 0, count: dataSource.getRowCount() }).findIndex(row => row.id === preview.rowId) : -1;
   const indicator = preview && <div className="timeline-editor__drop-preview" style={{ left: Math.max(scrollLeft, (preview.start - range.start) * scale), top: rowIndex * rowHeight, height: rowHeight }}><span>{preview.label}</span></div>;

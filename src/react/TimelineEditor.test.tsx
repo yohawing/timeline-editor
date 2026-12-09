@@ -263,6 +263,36 @@ describe("TimelineEditor transport and interaction boundary", () => {
     expect(seeks.length).toBeGreaterThanOrEqual(4);
   });
 
+  it("does not re-render for clock-only samples while playing, but acts on the newest sample", () => {
+    let snapshot: TimelinePlaybackSnapshot = { available: true, time: 1, duration: 10, playing: true, looping: false, target, sampledAtUnixMs: Date.now() };
+    const listeners = new Set<() => void>();
+    const emit = (next: TimelinePlaybackSnapshot) => { snapshot = next; listeners.forEach((listener) => listener()); };
+    const playback = {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+      dispatch: vi.fn(),
+    };
+    const renders: string[] = [];
+    render(
+      <Profiler id="timeline" onRender={() => renders.push("render")}>
+        <TimelineEditor dataSource={source()} playbackController={playback} frameRate={24} />
+      </Profiler>,
+    );
+    const settled = renders.length;
+    act(() => {
+      for (const time of [1.1, 1.2, 1.3, 2]) emit({ ...snapshot, time, sampledAtUnixMs: Date.now() });
+    });
+    expect(renders.length).toBe(settled);
+    // Frame stepping starts from the newest sample, not the one last rendered.
+    fireEvent.keyDown(document.querySelector(".timeline-editor__viewport")!, { key: "ArrowRight" });
+    expect(playback.dispatch).toHaveBeenLastCalledWith({ type: "seek", time: 49 / 24, target });
+    // Any other change (here: pause) re-renders with the newest time.
+    act(() => emit({ ...snapshot, time: 3, playing: false }));
+    expect(renders.length).toBeGreaterThan(settled);
+    expect(screen.getByRole("button", { name: "Play" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Current time" }).textContent).toContain("72");
+  });
+
   it("pauses a playing controller for the scrub and resumes it on release", () => {
     const playback = controller({ playing: true });
     render(<TimelineEditor dataSource={source()} playbackController={playback} frameRate={24} />);
@@ -694,4 +724,24 @@ it("persists the auto-scroll setting through the host view-state callback", () =
   expect((checkbox as HTMLInputElement).checked).toBe(true);
   fireEvent.click(checkbox);
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ autoScroll: false }));
+});
+
+
+it("uses host tooltips without native titles and preserves transport/editing", () => {
+  const playback = controller({ looping: true, loopRange: { start: 2, end: 5 } });
+  const view = render(<TimelineEditor dataSource={source()} playbackController={playback}
+    slots={{ tooltip: (content, child) => <span data-host-tooltip={content}>{child}</span> }} />);
+  expect(view.container.querySelector("[title]")).toBeNull();
+  const play = screen.getByRole("button", { name: "Play" });
+  expect(play.parentElement?.getAttribute("data-host-tooltip")).toContain("Play / Pause");
+  fireEvent.click(play);
+  expect(playback.dispatch).toHaveBeenCalledWith({ type: "play", target });
+  fireEvent.click(screen.getByRole("button", { name: "Playback rate" }));
+  const input = screen.getByRole("spinbutton", { name: "Playback rate" });
+  fireEvent.change(input, { target: { value: "0.5" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(playback.dispatch).toHaveBeenCalledWith({ type: "setRate", rate: 0.5, target });
+  expect(view.container.querySelector('[data-host-tooltip="Clear loop range"]')).not.toBeNull();
+  view.rerender(<TimelineEditor dataSource={source()} playbackController={playback} />);
+  expect(screen.getByRole("button", { name: "Play" }).getAttribute("title")).toContain("Play / Pause");
 });

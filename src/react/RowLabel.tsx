@@ -1,3 +1,4 @@
+import { TimelineTooltip } from "./TimelineTooltip";
 import { useRef, useState, type HTMLAttributes } from "react";
 import type { TimelineRow } from "../core/contracts";
 
@@ -20,7 +21,7 @@ export function RowLabel({ row, style, targetProps, onRename }: {
     onChange={event => setValue(event.target.value)} onBlur={() => finish()}
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
     onKeyDown={event => { event.stopPropagation(); if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); finish(event.key === "Escape"); } }} />;
-  return <span {...targetProps} className="timeline-editor__row-label" style={style}
+  return <TimelineTooltip><span {...targetProps} className="timeline-editor__row-label" style={style}
     title={onRename && !row.locked ? `${row.label} · Double-click to rename` : row.label}
-    onDoubleClick={event => { if (onRename && !row.locked) { event.stopPropagation(); finished.current = false; setValue(row.label); setEditing(true); } }}>{row.label}</span>;
+    onDoubleClick={event => { if (onRename && !row.locked) { event.stopPropagation(); finished.current = false; setValue(row.label); setEditing(true); } }}>{row.label}</span></TimelineTooltip>;
 }

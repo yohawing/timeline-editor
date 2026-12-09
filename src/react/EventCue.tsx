@@ -1,3 +1,4 @@
+import { TimelineTooltip } from "./TimelineTooltip";
 import { useRef, useState } from "react";
 import type { TimeRange, TimelineEventCue } from "../core/contracts";
 
@@ -29,7 +30,7 @@ export function EventCue({ cue, editing, rowIndex, rowHeight, scale, range, fps,
   const x = (time - range.start) * scale;
   const hitLeft = Math.max(0, Math.min((range.end - range.start) * scale - 20, x - 10));
   const formatted = displayMode === "frames" ? `${Math.round(time * fps)} f` : `${time.toFixed(2)} s`;
-  return <button type="button" className={`timeline-editor__event-cue${editing.selectedId === cue.id ? " is-selected" : ""}${cue.disabled ? " is-disabled" : ""}`}
+  return <TimelineTooltip><button type="button" className={`timeline-editor__event-cue${editing.selectedId === cue.id ? " is-selected" : ""}${cue.disabled ? " is-disabled" : ""}`}
     aria-label={`Event ${cue.label}`} aria-pressed={editing.selectedId === cue.id} data-time={time}
     title={`${cue.label} · ${formatted}${editing.onOpenProperties ? " · Double-click for properties" : ""}`}
     style={{ left: hitLeft, top: rowIndex * rowHeight, height: rowHeight, color: cue.color }}
@@ -61,5 +62,5 @@ export function EventCue({ cue, editing, rowIndex, rowHeight, scale, range, fps,
       }
     }}>
     <svg style={{ transform: `translateX(${x - hitLeft - 10}px)` }} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1 L9 5 L5 9 L1 5 Z" fill="currentColor" stroke="currentColor" /></svg>
-  </button>;
+  </button></TimelineTooltip>;
 }
