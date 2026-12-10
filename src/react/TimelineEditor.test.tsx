@@ -852,7 +852,7 @@ it("routes every user-visible string through labels", () => {
     const view = render(<TimelineEditor dataSource={data} playbackController={controller({ playing, looping: true, loopRange: { start: 2, end: 5 } })}
       labels={sentinels} editing={editing} eventEditing={eventEditing} initialViewState={initialViewState}
       sidebar={{ title: "属性", content: <span>内容</span> }} onChangePlaybackRange={vi.fn()} onMoveRow={vi.fn()} onReorderRow={vi.fn()}
-      onToggleRow={vi.fn()} onRenameRow={vi.fn()} />);
+      onToggleRow={vi.fn()} onRenameRow={vi.fn()} selectedRowIds={[rowId]} onSelectRow={vi.fn()} />);
     view.container.querySelector("details")!.open = true;
     fireEvent.click(screen.getByRole("button", { name: "⟦toggleSidebar⟧" }));
     const texts: string[] = [];
@@ -886,4 +886,136 @@ it("routes every user-visible string through labels", () => {
   expect([...leftovers]).toEqual([]);
   // A label that never renders here would let its hard-coded replacement slip through.
   expect(Object.keys(DEFAULT_TIMELINE_EDITOR_LABELS).filter(key => !seen.has(key))).toEqual([]);
+});
+
+describe("host-controlled row and key selection", () => {
+  const groupId = timelineId<"row">("group-row");
+  const keyA = { kind: "key" as const, id: timelineId<"key">("key-a"), rowId, channelId: timelineId<"channel">("channel"), time: 5 };
+  const keyB = { kind: "key" as const, id: timelineId<"key">("key-b"), rowId, channelId: timelineId<"channel">("channel"), time: 7, selected: true };
+  function selectionSource(): TimelineDataSource {
+    const rows = [
+      { id: rowId, label: "Target Track", kind: "track" as const, depth: 0, color: "#678" },
+      { id: groupId, label: "Scene Group", kind: "group" as const, depth: 0 },
+    ];
+    return { ...source(), getRowCount: () => rows.length, getRows: () => rows, getKeys: query => [keyA, keyB].filter(key => query.rowIds.includes(key.rowId) && key.time >= query.range.start && key.time < query.range.end) };
+  }
+  const press = (element: Element, type: string, init: Record<string, unknown>) => {
+    const event = new Event(type, { bubbles: true });
+    Object.assign(event, { button: 0, pointerId: 7, clientY: 19, ...init });
+    fireEvent(element, event);
+  };
+  const rowElement = (label: string) => screen.getByText(label).closest(".timeline-editor__row")!;
+
+  it("highlights rows only from selectedRowIds and reports clicks with additive modifiers", () => {
+    const onSelectRow = vi.fn();
+    const data = selectionSource();
+    const view = render(<TimelineEditor dataSource={data} playbackController={controller()} selectedRowIds={[groupId]} onSelectRow={onSelectRow} />);
+    expect(rowElement("Scene Group").classList.contains("is-selected")).toBe(true);
+    expect(rowElement("Target Track").classList.contains("is-selected")).toBe(false);
+    const track = screen.getByRole("button", { name: /Select playback target Target Track/ });
+    fireEvent.click(track);
+    expect(onSelectRow).toHaveBeenLastCalledWith(rowId, { additive: false });
+    // Controlled: the click alone does not move the highlight.
+    expect(rowElement("Target Track").classList.contains("is-selected")).toBe(false);
+    expect(rowElement("Target Track").classList.contains("is-target-selected")).toBe(false);
+    for (const modifier of ["ctrlKey", "metaKey", "shiftKey"]) {
+      fireEvent.click(track, { [modifier]: true });
+      expect(onSelectRow).toHaveBeenLastCalledWith(rowId, { additive: true });
+    }
+    // Rows without a playback target become selectable too.
+    const group = screen.getByRole("button", { name: "Select Scene Group" });
+    expect(group.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(group, { key: "Enter" });
+    expect(onSelectRow).toHaveBeenLastCalledWith(groupId, { additive: false });
+    fireEvent.keyDown(group, { key: " ", shiftKey: true });
+    expect(onSelectRow).toHaveBeenLastCalledWith(groupId, { additive: true });
+    view.rerender(<TimelineEditor dataSource={data} playbackController={controller()} selectedRowIds={[rowId]} onSelectRow={onSelectRow} />);
+    expect(rowElement("Target Track").classList.contains("is-selected")).toBe(true);
+    expect(track.getAttribute("aria-pressed")).toBe("true");
+    expect(rowElement("Scene Group").classList.contains("is-selected")).toBe(false);
+    fireEvent.click(document.querySelector(".timeline-editor__tree-viewport")!);
+    expect(onSelectRow).toHaveBeenLastCalledWith(null, { additive: false });
+  });
+
+  it("keeps the internal target selection when the host does not control rows", () => {
+    const playback = controller();
+    render(<TimelineEditor dataSource={selectionSource()} playbackController={playback} />);
+    expect(screen.queryByRole("button", { name: /Scene Group/ })).toBeNull();
+    const track = screen.getByRole("button", { name: /Select playback target Target Track/ });
+    fireEvent.click(track);
+    expect(track.getAttribute("aria-pressed")).toBe("true");
+    expect(rowElement("Target Track").classList.contains("is-target-selected")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(playback.dispatch).toHaveBeenCalledWith({ type: "play", target });
+  });
+
+  it("selects a key without seeking and still seeks from empty lane space", () => {
+    const onSelectKey = vi.fn();
+    const playback = controller();
+    render(<TimelineEditor dataSource={selectionSource()} playbackController={playback} onSelectKey={onSelectKey} initialViewState={{ pixelsPerSecond: 100 }} />);
+    const viewport = screen.getByRole("application", { name: "Timeline scrubber" });
+    // 4px outside the 3.5px glyph still hits.
+    press(viewport, "pointerdown", { clientX: 500 + 7 });
+    press(viewport, "pointerup", { clientX: 500 + 7 });
+    expect(onSelectKey).toHaveBeenLastCalledWith(keyA, { additive: false });
+    expect(playback.dispatch).not.toHaveBeenCalled();
+    press(viewport, "pointerdown", { clientX: 700, shiftKey: true });
+    press(viewport, "pointerup", { clientX: 700 });
+    expect(onSelectKey).toHaveBeenLastCalledWith(keyB, { additive: true });
+    expect(playback.dispatch).not.toHaveBeenCalled();
+    press(viewport, "pointerdown", { clientX: 200 });
+    press(viewport, "pointerup", { clientX: 200 });
+    expect(onSelectKey).toHaveBeenCalledTimes(2);
+    expect(playback.dispatch).toHaveBeenCalledWith({ type: "seek", time: 2, target });
+  });
+
+  it("does not pick keys hidden inside aggregated key columns", () => {
+    const onSelectKey = vi.fn();
+    const playback = controller();
+    const data = { ...selectionSource(), getKeyColumns: () => [{ rowId, channelId: keyA.channelId, time: 5, count: 2 }] };
+    render(<TimelineEditor dataSource={data} playbackController={playback} onSelectKey={onSelectKey} initialViewState={{ pixelsPerSecond: 100 }} />);
+    const viewport = screen.getByRole("application", { name: "Timeline scrubber" });
+    press(viewport, "pointerdown", { clientX: 500 });
+    press(viewport, "pointerup", { clientX: 500 });
+    expect(onSelectKey).not.toHaveBeenCalled();
+    expect(playback.dispatch).toHaveBeenCalledWith({ type: "seek", time: 5, target });
+  });
+
+  it("paints host-selected keys with --timeline-key-selected", () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+    const context = HTMLCanvasElement.prototype.getContext.call(document.createElement("canvas"), "2d") as CanvasRenderingContext2D;
+    let fillStyle = "";
+    const fills: string[] = [];
+    Object.defineProperty(context, "fillStyle", { configurable: true, get: () => fillStyle, set: (value: string) => { fillStyle = value; } });
+    vi.mocked(context.fill).mockImplementation(() => { fills.push(fillStyle); });
+    const style = document.createElement("style");
+    style.textContent = ".timeline-editor { --timeline-key: #111111; --timeline-key-selected: #ab0001; }";
+    document.head.append(style);
+    try {
+      const data = selectionSource();
+      const view = render(<TimelineEditor dataSource={data} selectedKeyIds={[keyA.id]} onSelectKey={vi.fn()} initialViewState={{ pixelsPerSecond: 100 }} />);
+      // keyB is selected in the data, but the host prop is the only source.
+      const keyFills = () => fills.filter(color => color === "#ab0001" || color === "#111111");
+      expect(keyFills()).toEqual(["#ab0001", "#111111"]);
+      fills.length = 0;
+      view.rerender(<TimelineEditor dataSource={data} selectedKeyIds={[keyA.id, keyB.id]} onSelectKey={vi.fn()} initialViewState={{ pixelsPerSecond: 100 }} />);
+      expect(keyFills()).toEqual(["#ab0001", "#ab0001"]);
+    } finally {
+      style.remove();
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
+  it("clears key and clip selection on Escape", () => {
+    const onSelectKey = vi.fn();
+    const onSelectClip = vi.fn();
+    const editing = { selectedClipId: null, canEditClip: () => true, canDropFiles: () => true, onSelectClip, onOpenClipProperties: vi.fn(),
+      onResizeClip: vi.fn(), onMoveClip: vi.fn(), onDropFiles: vi.fn(), onDelete: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() };
+    render(<TimelineEditor dataSource={selectionSource()} editing={editing} selectedKeyIds={[keyA.id]} onSelectKey={onSelectKey} />);
+    fireEvent.keyDown(screen.getByRole("application", { name: "Timeline scrubber" }), { key: "Escape" });
+    expect(onSelectKey).toHaveBeenCalledExactlyOnceWith(null, { additive: false });
+    expect(onSelectClip).toHaveBeenCalledWith(null);
+  });
 });

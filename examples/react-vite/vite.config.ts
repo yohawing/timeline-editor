@@ -16,5 +16,5 @@ export default defineConfig({
       { find: "@yohawing/timeline-editor", replacement: `${packageRoot}/dist/index.js` },
     ],
   },
-  build: { outDir: `${root}/dist`, emptyOutDir: true },
+  build: { outDir: `${root}/dist`, emptyOutDir: true, rollupOptions: { input: { main: `${root}/index.html`, selection: `${root}/selection.html` } } },
 });

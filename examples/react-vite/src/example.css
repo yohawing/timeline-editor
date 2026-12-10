@@ -70,3 +70,8 @@ body { background: var(--example-page-bg); color: var(--example-text); font: 13p
 .example-reset-settings { font-size: 11px; min-height: 28px; margin-top: 4px; }
 .example-reset-project:hover:not(:disabled), .example-reset-settings:hover { color: var(--timeline-text-bright); background: var(--timeline-control-hover); }
 .example-reset-project:disabled { opacity: .4; cursor: default; }
+.example-selection { display: grid; grid-template-columns: 180px minmax(0, 1fr); width: 100%; height: 100%; gap: 1px; background: var(--example-pane-border); }
+.example-selection__scene { display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--example-preview-bg); }
+.example-selection__scene button { padding: 4px 8px; border: 1px solid var(--example-menu-border); border-radius: 4px; background: transparent; color: inherit; text-align: left; font: inherit; }
+.example-selection__scene button[aria-pressed="true"] { background: var(--example-menu-hover); border-color: var(--example-focus); }
+.example-selection__scene output { margin-top: auto; color: var(--example-muted-text); font-size: 11px; }
