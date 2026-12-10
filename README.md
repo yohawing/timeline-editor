@@ -301,6 +301,22 @@ Set `theme="light"` for the built-in light palette; dark remains the default.
 Changing this prop repaints the existing Canvas without resetting the view.
 Legacy `--timeline-canvas-*` overrides remain supported and take precedence over
 the corresponding shared `--timeline-*` color token for Canvas painting.
+Canvas clip, marker and cue labels use the `--timeline-font` family, the same
+variable as the DOM, so a host font override reaches both layers.
+
+### Labels and transport icons
+
+`labels?: Partial<TimelineEditorLabels>` replaces the editor-chrome strings: the
+root and title, toolbar names and tooltips (transport, Snap, rate, current time,
+settings), the Tracks heading, row target names, Muted/Locked badges and the
+empty state. Missing keys use `DEFAULT_TIMELINE_EDITOR_LABELS` (English; the
+heading stays `TRACKS`). Toolbar tooltips still append the active preset's
+shortcut key. Settings-panel fields and editing hints are not covered yet.
+
+`slots.playIcon`, `slots.pauseIcon` and `slots.loopIcon` replace the built-in
+transport icons; the buttons keep their `labels` names. The Play/Pause button
+carries `timeline-editor__button--play-toggle`, plus `is-playing` while playing,
+so a host can style it apart from the other transport buttons.
 
 Hosts can set `allowViewOutsideRange={false}` to bound time-axis zoom and pan to `dataSource.getRange()`, while keeping loop In/Out independently editable. The default remains unrestricted browsing.
 

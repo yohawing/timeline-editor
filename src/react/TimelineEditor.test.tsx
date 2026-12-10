@@ -159,6 +159,73 @@ describe("TimelineEditor transport and interaction boundary", () => {
     expect(screen.queryByText("Timeline")).toBeNull();
   });
 
+  it("keeps the English chrome by default and replaces strings from labels", () => {
+    const { unmount } = render(<TimelineEditor dataSource={source()} playbackController={controller()} />);
+    expect(screen.getByRole("region", { name: "Timeline editor" })).toBeTruthy();
+    expect(screen.getByText("TRACKS")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play" }).getAttribute("title")).toBe("Play / Pause (Space)");
+    unmount();
+    const labels = {
+      editor: "タイムライン編集", title: "タイムライン", transport: "再生操作", play: "再生", playPause: "再生 / 一時停止",
+      skipToStart: "先頭へ", loop: "ループ", tracks: "Tracks", settings: "設定", currentTime: "現在時刻",
+      selectTarget: (label: string) => `${label} を選択`,
+    };
+    render(<TimelineEditor dataSource={source()} playbackController={controller()} labels={labels} />);
+    expect(screen.getByRole("region", { name: "タイムライン編集" })).toBeTruthy();
+    expect(screen.getByText("タイムライン")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "再生操作" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "再生" }).getAttribute("title")).toBe("再生 / 一時停止 (Space)");
+    expect(screen.getByRole("button", { name: "先頭へ" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "ループ" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "現在時刻" })).toBeTruthy();
+    expect(screen.getByLabelText("設定")).toBeTruthy();
+    expect(screen.getByText("Tracks")).toBeTruthy();
+    expect(screen.queryByText("TRACKS")).toBeNull();
+    expect(screen.getByRole("button", { name: "Target Track を選択" })).toBeTruthy();
+    // Keys the host leaves out keep their defaults.
+    expect(screen.getByRole("button", { name: "Next frame" })).toBeTruthy();
+  });
+
+  it("renders host transport icons and marks the play toggle while playing", () => {
+    const icons = { playIcon: <i data-testid="play-icon" />, pauseIcon: <i data-testid="pause-icon" />, loopIcon: <i data-testid="loop-icon" /> };
+    const { unmount } = render(<TimelineEditor dataSource={source()} playbackController={controller()} slots={icons} />);
+    const play = screen.getByRole("button", { name: "Play" });
+    expect(play.classList.contains("timeline-editor__button--play-toggle")).toBe(true);
+    expect(play.classList.contains("is-playing")).toBe(false);
+    expect(play.querySelector("[data-testid=play-icon]")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Loop" }).querySelector("[data-testid=loop-icon]")).toBeTruthy();
+    unmount();
+    render(<TimelineEditor dataSource={source()} playbackController={controller({ playing: true })} slots={icons} />);
+    const pause = screen.getByRole("button", { name: "Pause" });
+    expect(pause.classList.contains("is-playing")).toBe(true);
+    expect(pause.querySelector("[data-testid=pause-icon]")).toBeTruthy();
+  });
+
+  it("paints Canvas labels with --timeline-font and falls back to the previous family", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+    const context = HTMLCanvasElement.prototype.getContext.call(document.createElement("canvas"), "2d") as CanvasRenderingContext2D;
+    const fonts: string[] = [];
+    Object.defineProperty(context, "font", { configurable: true, get: () => fonts[fonts.length - 1] ?? "", set: (value: string) => { fonts.push(value); } });
+    const clipSource = source();
+    clipSource.getItems = () => [{ kind: "clip", id: timelineId<"clip">("clip"), rowId, label: "Clip", range: { start: 0, end: 2 }, color: "#456" }];
+    const style = document.createElement("style");
+    try {
+      const { unmount } = render(<TimelineEditor dataSource={clipSource} />);
+      expect(fonts).toContain("500 10px Inter, Segoe UI, sans-serif");
+      unmount();
+      fonts.length = 0;
+      style.textContent = ".timeline-editor { --timeline-font: Host Sans, sans-serif; }";
+      document.head.append(style);
+      render(<TimelineEditor dataSource={clipSource} />);
+      expect(fonts).toContain("500 10px Host Sans, sans-serif");
+    } finally {
+      style.remove();
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
   it("disables transport and sanitizes malformed host playback state", () => {
     const malformed = {
       available: true,

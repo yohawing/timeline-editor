@@ -1,7 +1,9 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 
 const tokens = ["row-divider", "row-group", "row-even", "row-odd", "grid-major", "grid-frame", "grid-minor", "selection", "clip-border", "clip-text", "clip-loop-line", "cue-label", "key", "key-selected", "key-border", "key-column", "waveform", "clip-text-dark"] as const;
-export type CanvasColors = Record<typeof tokens[number], string>;
+/** `font` is the Canvas label font family from `--timeline-font`, shared with the DOM. */
+export type CanvasColors = Record<typeof tokens[number], string> & { font: string };
+const DEFAULT_CANVAS_FONT = "Inter, Segoe UI, sans-serif";
 
 /** CSS owns the palette. Observe theme inputs, not animated Canvas/clip descendants. */
 export function useCanvasTheme(root: RefObject<HTMLElement | null>): CanvasColors | null {
@@ -16,7 +18,8 @@ export function useCanvasTheme(root: RefObject<HTMLElement | null>): CanvasColor
       const next = Object.fromEntries(tokens.map(token => [token,
         style.getPropertyValue(`--timeline-canvas-${legacyNames[token] ?? token}`).trim() ||
         style.getPropertyValue(`--timeline-${token}`).trim() || style.color])) as CanvasColors;
-      setColors(previous => previous && tokens.every(token => previous[token] === next[token]) ? previous : next);
+      next.font = style.getPropertyValue("--timeline-font").trim() || DEFAULT_CANVAS_FONT;
+      setColors(previous => previous && previous.font === next.font && tokens.every(token => previous[token] === next[token]) ? previous : next);
     };
     let frame: number | null = null;
     const schedule = () => { if (frame === null) frame = view.requestAnimationFrame(() => { frame = null; read(); }); };
