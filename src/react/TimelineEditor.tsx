@@ -122,7 +122,72 @@ export interface TimelineEditorSlots {
   settings?: ReactNode;
   emptyState?: ReactNode;
   diagnosticAction?: ReactNode;
+  /** Transport button contents. Each defaults to the built-in icon; buttons keep their `labels` names. */
+  playIcon?: ReactNode;
+  pauseIcon?: ReactNode;
+  loopIcon?: ReactNode;
 }
+
+/**
+ * Strings for the editor chrome: root, title, toolbar, Tracks heading, rows and
+ * empty state. Pass a partial object through `labels`; missing keys use these
+ * English defaults. Toolbar tooltips append the active preset's shortcut key.
+ */
+export interface TimelineEditorLabels {
+  editor: string;
+  title: string;
+  transport: string;
+  skipToStart: string;
+  previousFrame: string;
+  play: string;
+  pause: string;
+  playPause: string;
+  nextFrame: string;
+  skipToEnd: string;
+  loop: string;
+  toggleLoop: string;
+  snap: string;
+  playbackRate: string;
+  enterPlaybackRate: string;
+  currentTime: string;
+  currentFrame: string;
+  currentSeconds: string;
+  enterCurrentTime: string;
+  settings: string;
+  tracks: string;
+  empty: string;
+  selectTarget: (rowLabel: string) => string;
+  muted: string;
+  locked: string;
+}
+
+export const DEFAULT_TIMELINE_EDITOR_LABELS: Readonly<TimelineEditorLabels> = {
+  editor: "Timeline editor",
+  title: "Timeline",
+  transport: "Playback controls",
+  skipToStart: "Skip to start",
+  previousFrame: "Previous frame",
+  play: "Play",
+  pause: "Pause",
+  playPause: "Play / Pause",
+  nextFrame: "Next frame",
+  skipToEnd: "Skip to end",
+  loop: "Loop",
+  toggleLoop: "Toggle loop playback",
+  snap: "Snap to frames",
+  playbackRate: "Playback rate",
+  enterPlaybackRate: "Enter playback rate",
+  currentTime: "Current time",
+  currentFrame: "Current frame",
+  currentSeconds: "Current seconds",
+  enterCurrentTime: "Click to enter current time",
+  settings: "Timeline settings",
+  tracks: "TRACKS",
+  empty: "No timeline tracks",
+  selectTarget: rowLabel => `Select playback target ${rowLabel}`,
+  muted: "M",
+  locked: "L",
+};
 
 export interface TimelineViewState {
   /** Follow the playhead during playback; defaults to false. */
@@ -194,6 +259,8 @@ export interface TimelineEditorProps {
   onDiagnostic?: (diagnostic: TimelineDiagnostic) => void;
   onPerformanceSummary?: (summary: TimelinePerformanceSummary) => void;
   slots?: TimelineEditorSlots;
+  /** Replace editor-chrome strings, for example to localize them. */
+  labels?: Partial<TimelineEditorLabels>;
 }
 
 interface CanvasViewport {
@@ -382,7 +449,7 @@ function drawItem(
       context.stroke();
     }
     context.fillStyle = clipText;
-    context.font = `500 ${10 * s}px Inter, Segoe UI, sans-serif`;
+    context.font = `500 ${10 * s}px ${colors.font}`;
     context.textBaseline = "middle";
     context.fillText(item.label, x + 8 * s, rowY + 13 * s);
     context.restore();
@@ -434,7 +501,7 @@ function drawItem(
   }
   if (item.selected) { context.strokeStyle = colors.selection; context.stroke(); }
   context.fillStyle = colors["cue-label"];
-  context.font = `500 ${9 * s}px Inter, Segoe UI, sans-serif`;
+  context.font = `500 ${9 * s}px ${colors.font}`;
   context.textBaseline = "middle";
   if (item.kind !== "event-cue") context.fillText(item.label, x + 9 * s, rowY + 13 * s);
   context.restore();
@@ -543,7 +610,9 @@ export function TimelineEditor({
   onDiagnostic,
   onPerformanceSummary,
   slots,
+  labels: labelOverrides,
 }: TimelineEditorProps): ReactElement {
+  const labels = useMemo(() => ({ ...DEFAULT_TIMELINE_EDITOR_LABELS, ...labelOverrides }), [labelOverrides]);
   const itemEditing = editingOptions && "onCommit" in editingOptions ? editingOptions : undefined;
   const editing = editingOptions && "canEditClip" in editingOptions ? editingOptions : undefined;
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -1442,43 +1511,43 @@ export function TimelineEditor({
   } : undefined;
 
   return (
-    <TimelineTooltipContext.Provider value={slots?.tooltip}><section ref={rootRef} data-view-start={range.start} data-view-end={range.end} onKeyDown={onViewportKeyDown} className={`${rootClassName}${sidebar ? " timeline-editor--with-sidebar" : ""}`} data-theme={theme} aria-label="Timeline editor" style={{ "--timeline-row-zoom": rowZoom, ...(treeWidth === null ? {} : { "--timeline-tree-width": `min(${treeWidth}px, max(120px, calc(100% - 160px)))` }) } as CSSProperties}>
+    <TimelineTooltipContext.Provider value={slots?.tooltip}><section ref={rootRef} data-view-start={range.start} data-view-end={range.end} onKeyDown={onViewportKeyDown} className={`${rootClassName}${sidebar ? " timeline-editor--with-sidebar" : ""}`} data-theme={theme} aria-label={labels.editor} style={{ "--timeline-row-zoom": rowZoom, ...(treeWidth === null ? {} : { "--timeline-tree-width": `min(${treeWidth}px, max(120px, calc(100% - 160px)))` }) } as CSSProperties}>
       <div ref={rowHeightProbeRef} className="timeline-editor__row-height-probe" aria-hidden="true" />
       <header className="timeline-editor__header">
         <div className="timeline-editor__toolbar">
           {showTitle && (
             <div className="timeline-editor__tabs">
-              <span className="timeline-editor__tab timeline-editor__tab--active">Timeline</span>
+              <span className="timeline-editor__tab timeline-editor__tab--active">{labels.title}</span>
             </div>
           )}
           <div className="timeline-editor__slot">{slots?.toolbarStart}</div>
-          <div className="timeline-editor__transport" role="group" aria-label="Playback controls">
-            <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle("Skip to start", "start")} aria-label="Skip to start" onClick={() => seekTo(playbackRange.start)}><SkipPreviousIcon /></button></TimelineTooltip>
-            <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle("Previous frame", "previous")} aria-label="Previous frame" onClick={() => stepFrame(-1)}><NavigateBeforeIcon /></button></TimelineTooltip>
+          <div className="timeline-editor__transport" role="group" aria-label={labels.transport}>
+            <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle(labels.skipToStart, "start")} aria-label={labels.skipToStart} onClick={() => seekTo(playbackRange.start)}><SkipPreviousIcon /></button></TimelineTooltip>
+            <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle(labels.previousFrame, "previous")} aria-label={labels.previousFrame} onClick={() => stepFrame(-1)}><NavigateBeforeIcon /></button></TimelineTooltip>
             <TimelineTooltip><button
               type="button"
-              className="timeline-editor__button"
+              className={`timeline-editor__button timeline-editor__button--play-toggle${playbackSnapshot.playing ? " is-playing" : ""}`}
               disabled={!canTransport}
-              title={shortcutTitle("Play / Pause", "toggle")}
-              aria-label={playbackSnapshot.playing ? "Pause" : "Play"}
+              title={shortcutTitle(labels.playPause, "toggle")}
+              aria-label={playbackSnapshot.playing ? labels.pause : labels.play}
               onClick={() => dispatchTransport(playbackSnapshot.playing ? { type: "pause" } : { type: "play" })}
             >
-              {playbackSnapshot.playing ? <PauseIcon /> : <PlayIcon />}
+              {playbackSnapshot.playing ? slots?.pauseIcon ?? <PauseIcon /> : slots?.playIcon ?? <PlayIcon />}
             </button></TimelineTooltip>
-            <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle("Next frame", "next")} aria-label="Next frame" onClick={() => stepFrame(1)}><NavigateNextIcon /></button></TimelineTooltip>
-            <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle("Skip to end", "end")} aria-label="Skip to end" onClick={() => seekTo(playbackRange.end)}><SkipNextIcon /></button></TimelineTooltip>
-            <TimelineTooltip><button type="button" className={`timeline-editor__button${playbackSnapshot.looping ? " is-active" : ""}`} disabled={!canTransport} title={shortcutTitle("Toggle loop playback", "loop")} aria-label="Loop" onClick={() => dispatchTransport({ type: "setLooping", looping: !playbackSnapshot.looping })}><RepeatIcon /></button></TimelineTooltip>
-            <TimelineTooltip><button type="button" className={`timeline-editor__button${snap ? " is-active" : ""}`} aria-label="Snap to frames" aria-pressed={snap} title={`Snap to frames: ${snap ? "On" : "Off"} · ${keyboardPreset === "unity" ? "Hold Alt after starting a drag to bypass; Alt+drag pans" : "Alt-drag to bypass"}`} onClick={() => setSnap(!snap)}><SnapIcon /></button></TimelineTooltip>
+            <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle(labels.nextFrame, "next")} aria-label={labels.nextFrame} onClick={() => stepFrame(1)}><NavigateNextIcon /></button></TimelineTooltip>
+            <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle(labels.skipToEnd, "end")} aria-label={labels.skipToEnd} onClick={() => seekTo(playbackRange.end)}><SkipNextIcon /></button></TimelineTooltip>
+            <TimelineTooltip><button type="button" className={`timeline-editor__button${playbackSnapshot.looping ? " is-active" : ""}`} disabled={!canTransport} title={shortcutTitle(labels.toggleLoop, "loop")} aria-label={labels.loop} onClick={() => dispatchTransport({ type: "setLooping", looping: !playbackSnapshot.looping })}>{slots?.loopIcon ?? <RepeatIcon />}</button></TimelineTooltip>
+            <TimelineTooltip><button type="button" className={`timeline-editor__button${snap ? " is-active" : ""}`} aria-label={labels.snap} aria-pressed={snap} title={`${labels.snap}: ${snap ? "On" : "Off"} · ${keyboardPreset === "unity" ? "Hold Alt after starting a drag to bypass; Alt+drag pans" : "Alt-drag to bypass"}`} onClick={() => setSnap(!snap)}><SnapIcon /></button></TimelineTooltip>
             <EditableNumber value={playbackRate} display={formatTimelineRate(playbackRate)}
-              label="Playback rate" title="Enter playback rate" disabled={!canTransport}
+              label={labels.playbackRate} title={labels.enterPlaybackRate} disabled={!canTransport}
               className={`timeline-editor__button timeline-editor__button--rate${playbackRate !== 1 ? " is-active" : ""}`}
               inputClassName="timeline-editor__rate-input" isValid={rate => rate > 0}
               onCommit={rate => dispatchTransport({ type: "setRate", rate })} />
           </div>
           <EditableNumber buttonRef={readoutRef} value={displayMode === "frames" ? Math.round(time * fps) : time}
             getValue={() => displayMode === "frames" ? Math.round(currentReadoutTime() * fps) : currentReadoutTime()}
-            display={playbackReadout} label="Current time" inputLabel={displayMode === "frames" ? "Current frame" : "Current seconds"}
-            title="Click to enter current time" className="timeline-editor__readout"
+            display={playbackReadout} label={labels.currentTime} inputLabel={displayMode === "frames" ? labels.currentFrame : labels.currentSeconds}
+            title={labels.enterCurrentTime} className="timeline-editor__readout"
             inputClassName="timeline-editor__readout timeline-editor__time-input"
             disabled={Boolean(playbackController && !playbackSnapshot.available)}
             step={displayMode === "frames" ? 1 : 1 / fps} commitOnBlur={false}
@@ -1488,7 +1557,7 @@ export function TimelineEditor({
             event.stopPropagation();
             if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); }
           }}>
-            <TimelineTooltip><summary className="timeline-editor__button" aria-label="Timeline settings" title="Timeline settings"><SettingsIcon /></summary></TimelineTooltip>
+            <TimelineTooltip><summary className="timeline-editor__button" aria-label={labels.settings} title={labels.settings}><SettingsIcon /></summary></TimelineTooltip>
             <div className="timeline-editor__settings-panel" style={{ maxHeight: viewport.height }}>
               <span className="timeline-editor__settings-heading">Controls</span>
               <label>Operation preset
@@ -1573,14 +1642,14 @@ export function TimelineEditor({
         <TrackDivider onResize={setTreeWidth} />
         <TimelineTooltip><div className="timeline-editor__tree-heading" title={onMoveRow ? "Drop a track here to remove it from its group" : undefined}
           onDragOver={event => { if (onMoveRow && event.dataTransfer.types.includes("application/x-timeline-row")) event.preventDefault(); }}
-          onDrop={event => { const id = event.dataTransfer.getData("application/x-timeline-row"); if (onMoveRow && id) { event.preventDefault(); onMoveRow(id as TimelineRow["id"], null); } }}><span>TRACKS</span><div className="timeline-editor__slot">{slots?.tracksHeaderEnd}</div></div></TimelineTooltip>
+          onDrop={event => { const id = event.dataTransfer.getData("application/x-timeline-row"); if (onMoveRow && id) { event.preventDefault(); onMoveRow(id as TimelineRow["id"], null); } }}><span>{labels.tracks}</span><div className="timeline-editor__slot">{slots?.tracksHeaderEnd}</div></div></TimelineTooltip>
         <div className="timeline-editor__tree-viewport" ref={treeViewportRef} onScroll={onTreeScroll}>
           <div className="timeline-editor__tree-content" style={{ height: totalHeight }}>
             {rows.map((row, index) => {
               const target = rowTargets.get(row.id);
-              return <TimelineRowView key={row.id} row={row} index={rowQuery.start + index} target={target} selected={Boolean(target && timelinePlaybackTargetEquals(target, selectedTarget))} onSelect={setSelectedTarget} rowHeight={rowHeight} icon={slots?.rowIcon?.(row)} actions={slots?.rowActions?.(row) ?? (renderRowActions && <span className="timeline-editor__track-actions">{renderRowActions(row)}</span>)} onRename={onRenameRow} onMove={onMoveRow} onReorder={onReorderRow} onToggle={onToggleRow} />;
+              return <TimelineRowView key={row.id} row={row} index={rowQuery.start + index} target={target} selected={Boolean(target && timelinePlaybackTargetEquals(target, selectedTarget))} onSelect={setSelectedTarget} labels={labels} rowHeight={rowHeight} icon={slots?.rowIcon?.(row)} actions={slots?.rowActions?.(row) ?? (renderRowActions && <span className="timeline-editor__track-actions">{renderRowActions(row)}</span>)} onRename={onRenameRow} onMove={onMoveRow} onReorder={onReorderRow} onToggle={onToggleRow} />;
             })}
-            {rowCount === 0 && <div className="timeline-editor__empty">{slots?.emptyState ?? "No timeline tracks"}</div>}
+            {rowCount === 0 && <div className="timeline-editor__empty">{slots?.emptyState ?? labels.empty}</div>}
           </div>
         </div>
         {/*
@@ -1718,6 +1787,7 @@ function TimelineRowView({
   target,
   selected,
   onSelect,
+  labels,
   rowHeight,
   actions,
   icon,
@@ -1731,6 +1801,7 @@ function TimelineRowView({
   target?: TimelinePlaybackTarget;
   selected: boolean;
   onSelect: (target: TimelinePlaybackTarget) => void;
+  labels: TimelineEditorLabels;
   rowHeight: number;
   actions?: ReactNode;
   icon?: ReactNode;
@@ -1751,8 +1822,8 @@ function TimelineRowView({
     role: "button" as const,
     tabIndex: 0,
     "aria-pressed": selected,
-    "aria-label": `Select playback target ${row.label}`,
-    title: `Select playback target ${row.label}`,
+    "aria-label": labels.selectTarget(row.label),
+    title: labels.selectTarget(row.label),
     onClick: () => onSelect(target),
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -1785,8 +1856,8 @@ function TimelineRowView({
       <RowLabel row={row} targetProps={actions || onRename ? targetProps : {}} onRename={onRename} style={{ paddingLeft: 0 }} />
       {actions && <span className="timeline-editor__row-actions" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>{actions}</span>}
       {row.bindingId && <span className="timeline-editor__row-binding">{String(row.bindingId).replace(/^binding-/, "")}</span>}
-      {row.muted && <span className="timeline-editor__row-state">M</span>}
-      {row.locked && <span className="timeline-editor__row-state">L</span>}
+      {row.muted && <span className="timeline-editor__row-state">{labels.muted}</span>}
+      {row.locked && <span className="timeline-editor__row-state">{labels.locked}</span>}
     </div></TimelineTooltip>
   );
 }
