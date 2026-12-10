@@ -288,6 +288,40 @@ data. `selectedItem={{ id, kind }}` controls Canvas selection. Escape, pointer
 cancellation, or a data-source/revision change cancels a pending commit.
 `proposeTimelineItemEdit` is also exported from `/core` for host-side edits.
 
+### Host row and key selection
+
+Rows and keys follow the same host-owned pattern as `selectedItem`, so a host can
+keep timeline selection in sync with its own scene selection:
+
+```tsx
+<TimelineEditor
+  dataSource={dataSource}
+  selectedRowIds={selectedRowIds}              // readonly string[]
+  onSelectRow={(rowId, { additive }) => { /* rowId: RowId | null */ }}
+  selectedKeyIds={selectedKeyIds}              // readonly string[] of TimelineKey.id
+  onSelectKey={(key, { additive }) => { /* key: TimelineKey | null */ }}
+/>
+```
+
+- **Rows.** When `selectedRowIds` is provided it is the only source of the row
+  highlight (`.is-selected`, `aria-pressed`); omit it to keep the built-in
+  playback-target highlight (`.is-target-selected`). With `onSelectRow`, every row
+  becomes a button: a click, Enter or Space reports `onSelectRow(row.id, { additive })`,
+  and a click on empty track-list space reports `onSelectRow(null, { additive: false })`.
+  Rows with a playback target still route transport commands to that target.
+- **Keys.** `selectedKeyIds` replaces `TimelineKey.selected` for drawing; selected
+  keys use `--timeline-key-selected`. With `onSelectKey`, a click within 4px of a
+  key glyph reports `onSelectKey(key, { additive })` and does not seek; a click on
+  empty lane space still seeks. Escape in the timeline reports
+  `onSelectKey(null, { additive: false })`, alongside the existing clip-selection clear.
+- `additive` is true when Ctrl, Cmd or Shift is held. Whether that toggles or
+  extends the selection is the host's decision; the editor never changes selection
+  by itself. `examples/react-vite/selection.html` maps rows to fake scene nodes and
+  toggles on additive clicks.
+- Key selection covers individually drawn keys. Where the data source returns
+  aggregated `getKeyColumns`, keys are not hit-tested and columns are not drawn
+  as selected.
+
 `sidebar={{ title, content }}` provides the optional toggleable, resizable overlay
 panel. `slots.inspector` provides the host-controlled docked panel used by the
 demo; choose one panel model per instance. `renderRowActions` is supported, with
@@ -318,7 +352,7 @@ shortcut key.
 | --- | --- |
 | Root and toolbar | `editor`, `title`, `transport`, `skipToStart`, `previousFrame`, `play`, `pause`, `playPause`, `nextFrame`, `skipToEnd`, `loop`, `toggleLoop`, `snap`, `snapOn`, `snapOff`, `snapBypassHint`, `snapBypassHintUnity`, `playbackRate`, `enterPlaybackRate`, `currentTime`, `currentFrame`, `currentSeconds`, `enterCurrentTime`, `settings` |
 | Settings panel | `settingsControls`, `operationPreset`, `operationPresetName(preset)`, `autoScroll`, `settingsDisplay`, `timeDisplay`, `frames`, `seconds`, `frameRate`, `framesPerSecond(fps)`, `settingsPlayback`, `rangeStart`, `rangeEnd`, `playbackStartTime`, `playbackEndTime`, `speed`, `playbackSpeed` |
-| Tracks and rows | `tracks`, `empty`, `trackPanelWidth`, `ungroupDropHint`, `selectTarget(rowLabel)`, `expandGroup`, `collapseGroup`, `expandRow(rowLabel)`, `collapseRow(rowLabel)`, `trackName`, `renameHint`, `muted`, `locked` |
+| Tracks and rows | `tracks`, `empty`, `trackPanelWidth`, `ungroupDropHint`, `selectTarget(rowLabel)`, `selectRow(rowLabel)`, `expandGroup`, `collapseGroup`, `expandRow(rowLabel)`, `collapseRow(rowLabel)`, `trackName`, `renameHint`, `muted`, `locked` |
 | Ruler and view range | `seekTimeline`, `timelineScrubber`, `loopRange`, `loopRangeHint`, `clearLoopRange`, `playbackStart`, `playbackEnd`, `playbackRangeStart`, `playbackRangeEnd`, `playbackRangeHint`, `viewRange`, `viewRangeHint` |
 | Clip and event editing | `clip(clipLabel)`, `clipDisabled`, `trimClipStart`, `trimClipEnd`, `audioWaveform`, `event(eventLabel)`, `eventPropertiesHint` |
 | Sidebar | `toggleSidebar(title)`, `closeSidebar(title)`, `resizeSidebar(title)` |

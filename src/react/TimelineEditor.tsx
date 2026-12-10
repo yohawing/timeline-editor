@@ -190,6 +190,8 @@ export interface TimelineEditorLabels {
   /** Tree heading tooltip when `onMoveRow` is set. */
   ungroupDropHint: string;
   selectTarget: (rowLabel: string) => string;
+  /** Row button name when `onSelectRow` makes a row without a playback target selectable. */
+  selectRow: (rowLabel: string) => string;
   expandGroup: string;
   collapseGroup: string;
   expandRow: (rowLabel: string) => string;
@@ -276,6 +278,7 @@ export const DEFAULT_TIMELINE_EDITOR_LABELS: Readonly<TimelineEditorLabels> = {
   trackPanelWidth: "Track panel width",
   ungroupDropHint: "Drop a track here to remove it from its group",
   selectTarget: rowLabel => `Select playback target ${rowLabel}`,
+  selectRow: rowLabel => `Select ${rowLabel}`,
   expandGroup: "Expand group",
   collapseGroup: "Collapse group",
   expandRow: rowLabel => `Expand ${rowLabel}`,
@@ -322,6 +325,12 @@ export interface TimelineViewState {
   displayMode: "frames" | "seconds";
 }
 
+/** Modifier state reported with a host selection request. */
+export interface TimelineSelectionEvent {
+  /** Ctrl, Cmd or Shift was held: the host decides whether that toggles or extends. */
+  additive: boolean;
+}
+
 export interface TimelineHostEditing {
   onSelect?: (item: TimelineItem) => void;
   onStart?: () => void;
@@ -336,6 +345,17 @@ export interface TimelineEditorProps {
   /** Compatible host-owned item editing and optional overlay inspector. */
   sidebar?: { title: string; content: ReactNode };
   selectedItem?: { id: string; kind: TimelineItem["kind"] };
+  /**
+   * Host-owned row selection. When provided it is the only source of the row
+   * highlight; omit it to keep the built-in playback-target highlight.
+   */
+  selectedRowIds?: readonly string[];
+  /** Row click or Enter/Space (`rowId`), or a click on empty track-list space (`null`). */
+  onSelectRow?: (rowId: TimelineRow["id"] | null, event: TimelineSelectionEvent) => void;
+  /** Host-owned key selection by `TimelineKey.id`; when provided it replaces `TimelineKey.selected`. */
+  selectedKeyIds?: readonly string[];
+  /** Key click (no seek), or `null` on Escape. */
+  onSelectKey?: (key: TimelineKey | null, event: TimelineSelectionEvent) => void;
   renderRowActions?: (row: TimelineRow) => ReactNode;
   theme?: "dark" | "light";
   /** Commit a playback-boundary gesture; the host owns transport, persistence and undo. */
@@ -626,6 +646,12 @@ function drawItem(
   context.restore();
 }
 
+const KEY_CENTER_Y = 19;
+/** Extra pointer reach around a key glyph, in CSS pixels. */
+const KEY_HIT_SLOP = 4;
+const keyGlyphRadius = (selected: boolean) => selected ? 4.5 : 3.5;
+const selectionEvent = (event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): TimelineSelectionEvent => ({ additive: Boolean(event.ctrlKey || event.metaKey || event.shiftKey) });
+
 function drawKey(
   context: CanvasRenderingContext2D,
   key: TimelineKey,
@@ -633,18 +659,19 @@ function drawKey(
   timeToX: (time: number) => number,
   rowHeight: number,
   colors: CanvasColors,
+  selected = Boolean(key.selected),
 ): void {
   const s = rowHeight / TIMELINE_ROW_HEIGHT;
   const x = timeToX(key.time);
-  const y = rowIndex * rowHeight + 19 * s;
-  const radius = (key.selected ? 4.5 : 3.5) * s;
+  const y = rowIndex * rowHeight + KEY_CENTER_Y * s;
+  const radius = keyGlyphRadius(selected) * s;
   context.beginPath();
   context.moveTo(x, y - radius);
   context.lineTo(x + radius, y);
   context.lineTo(x, y + radius);
   context.lineTo(x - radius, y);
   context.closePath();
-  context.fillStyle = key.selected ? colors["key-selected"] : colors.key;
+  context.fillStyle = selected ? colors["key-selected"] : colors.key;
   context.fill();
   context.strokeStyle = colors["key-border"];
   context.lineWidth = 1;
@@ -706,6 +733,10 @@ export function TimelineEditor({
   editing: editingOptions,
   sidebar,
   selectedItem,
+  selectedRowIds,
+  onSelectRow,
+  selectedKeyIds,
+  onSelectKey,
   renderRowActions,
   theme = "dark",
   eventEditing,
@@ -734,6 +765,11 @@ export function TimelineEditor({
   const labels = useMemo(() => ({ ...DEFAULT_TIMELINE_EDITOR_LABELS, ...labelOverrides }), [labelOverrides]);
   const itemEditing = editingOptions && "onCommit" in editingOptions ? editingOptions : undefined;
   const editing = editingOptions && "canEditClip" in editingOptions ? editingOptions : undefined;
+  const selectedRowSet = selectedRowIds ? new Set<string>(selectedRowIds) : null;
+  // Canvas repaints follow the selected ids, not the identity of the host's array.
+  const selectedKeyIdsKey = selectedKeyIds?.join("\u0000");
+  const selectedKeySet = useMemo(() => selectedKeyIds ? new Set<string>(selectedKeyIds) : null, [selectedKeyIdsKey]);
+  const isKeySelected = (key: TimelineKey) => selectedKeySet ? selectedKeySet.has(key.id) : Boolean(key.selected);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const sidebarId = useId();
   const [sidebarWidth, setSidebarWidth] = useState<number>();
@@ -1070,8 +1106,44 @@ export function TimelineEditor({
       : Math.abs(item.time - hitTime) * pixelsPerSecond <= 8);
   }, [dataSource, range.start, pixelsPerSecond, rowHeight]);
 
+  /** Nearest key whose glyph, plus `KEY_HIT_SLOP`, contains the pointer. */
+  const hitKey = (clientX: number, clientY: number): TimelineKey | undefined => {
+    const element = timelineViewportRef.current;
+    if (!element) return undefined;
+    const box = element.getBoundingClientRect();
+    const x = clientX - box.left + element.scrollLeft;
+    const y = clientY - box.top + element.scrollTop;
+    const rowIndex = Math.floor(y / rowHeight);
+    const row = rowIndex >= 0 ? dataSource.getRows({ start: rowIndex, count: 1 })[0] : undefined;
+    if (!row) return undefined;
+    const s = rowHeight / TIMELINE_ROW_HEIGHT;
+    const dy = Math.abs(y - (rowIndex * rowHeight + KEY_CENTER_Y * s));
+    const reach = keyGlyphRadius(true) * s + KEY_HIT_SLOP;
+    if (dy > reach) return undefined;
+    const hitTime = range.start + x / pixelsPerSecond;
+    const query = { rowIds: [row.id], range: { start: hitTime - reach / pixelsPerSecond, end: hitTime + reach / pixelsPerSecond } };
+    // Aggregated columns hide individual keys, so there is nothing to pick.
+    if ((dataSource.getKeyColumns?.(query, pixelsPerSecond) ?? []).length > 0) return undefined;
+    let best: TimelineKey | undefined;
+    let bestDistance = Infinity;
+    for (const key of dataSource.getKeys(query)) {
+      const dx = Math.abs(key.time - hitTime) * pixelsPerSecond;
+      const limit = keyGlyphRadius(isKeySelected(key)) * s + KEY_HIT_SLOP;
+      if (dx <= limit && dy <= limit && dx < bestDistance) { best = key; bestDistance = dx; }
+    }
+    return best;
+  };
+
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    if (onSelectKey && event.currentTarget === timelineViewportRef.current) {
+      const key = hitKey(event.clientX, event.clientY);
+      if (key) {
+        event.currentTarget.focus();
+        onSelectKey(key, selectionEvent(event));
+        return;
+      }
+    }
     if (itemEditing && event.currentTarget === timelineViewportRef.current) {
       const element = event.currentTarget;
       const item = hitItem(event.clientX, event.clientY);
@@ -1102,7 +1174,7 @@ export function TimelineEditor({
       dispatchSafely(playbackController, { type: "pause", target: commandTarget }, onDiagnostic);
     }
     seekFromClientX(event.clientX, event.altKey);
-  }, [commandTarget, onDiagnostic, playbackController, playbackSnapshot.available, playbackSnapshot.playing, seekFromClientX, readTime, itemEditing, hitItem, dataSource, pixelsPerSecond, range.start, revision]);
+  }, [commandTarget, onDiagnostic, playbackController, playbackSnapshot.available, playbackSnapshot.playing, seekFromClientX, readTime, itemEditing, hitItem, dataSource, pixelsPerSecond, range.start, revision, onSelectKey, hitKey]);
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = editDrag.current;
@@ -1190,6 +1262,9 @@ export function TimelineEditor({
     if (target.closest(".timeline-editor__inspector, .timeline-editor__sidebar") || isShortcutInput(target)) return;
     const button = target.closest("button, [role=button], summary");
     if (button && !target.closest(".timeline-editor__transport")) return;
+    if (!button && event.key === "Escape" && onSelectKey) {
+      onSelectKey(null, { additive: false });
+    }
     if (!button && clipEditing.onKeyDown(event)) return;
     onTransportKeyDown(event);
   };
@@ -1581,7 +1656,7 @@ export function TimelineEditor({
     } else {
       for (const key of keys) {
         const rowIndex = rowIndexById.get(key.rowId);
-        if (rowIndex != null) drawKey(context, key, rowIndex, transform.timeToX, rowHeight, colors);
+        if (rowIndex != null) drawKey(context, key, rowIndex, transform.timeToX, rowHeight, colors, isKeySelected(key));
       }
     }
     context.restore();
@@ -1593,7 +1668,7 @@ export function TimelineEditor({
       keysPainted: columns.length > 0 ? columns.length : keys.length,
       devicePixelRatio: dpr,
     });
-  }, [colors, theme, selectedItem?.id, selectedItem?.kind, editPreview, editing, eventEditing, dataSource, devicePixelRatio, pixelsPerSecond, range.end, range.start, revision, rowHeight, rowIds, rowQuery.start, rows, scroll.left, scroll.top, visibleQuery, viewport.height, viewport.width, onPerformanceSummary, visibleTimeRange.start, visibleTimeRange.end]);
+  }, [colors, theme, selectedItem?.id, selectedItem?.kind, selectedKeySet, editPreview, editing, eventEditing, dataSource, devicePixelRatio, pixelsPerSecond, range.end, range.start, revision, rowHeight, rowIds, rowQuery.start, rows, scroll.left, scroll.top, visibleQuery, viewport.height, viewport.width, onPerformanceSummary, visibleTimeRange.start, visibleTimeRange.end]);
 
   // Tick labels use a monospace font. Measuring a fixed sample tracks host font
   // size changes without coupling label layout to whichever ticks were rendered.
@@ -1762,11 +1837,15 @@ export function TimelineEditor({
         <TimelineTooltip><div className="timeline-editor__tree-heading" title={onMoveRow ? labels.ungroupDropHint : undefined}
           onDragOver={event => { if (onMoveRow && event.dataTransfer.types.includes("application/x-timeline-row")) event.preventDefault(); }}
           onDrop={event => { const id = event.dataTransfer.getData("application/x-timeline-row"); if (onMoveRow && id) { event.preventDefault(); onMoveRow(id as TimelineRow["id"], null); } }}><span>{labels.tracks}</span><div className="timeline-editor__slot">{slots?.tracksHeaderEnd}</div></div></TimelineTooltip>
-        <div className="timeline-editor__tree-viewport" ref={treeViewportRef} onScroll={onTreeScroll}>
+        <div className="timeline-editor__tree-viewport" ref={treeViewportRef} onScroll={onTreeScroll}
+          onClick={onSelectRow && (event => { if (!(event.target as Element).closest(".timeline-editor__row")) onSelectRow(null, { additive: false }); })}>
           <div className="timeline-editor__tree-content" style={{ height: totalHeight }}>
             {rows.map((row, index) => {
               const target = rowTargets.get(row.id);
-              return <TimelineRowView key={row.id} row={row} index={rowQuery.start + index} target={target} selected={Boolean(target && timelinePlaybackTargetEquals(target, selectedTarget))} onSelect={setSelectedTarget} labels={labels} rowHeight={rowHeight} icon={slots?.rowIcon?.(row)} actions={slots?.rowActions?.(row) ?? (renderRowActions && <span className="timeline-editor__track-actions">{renderRowActions(row)}</span>)} onRename={onRenameRow} onMove={onMoveRow} onReorder={onReorderRow} onToggle={onToggleRow} />;
+              const selected = selectedRowSet ? selectedRowSet.has(row.id) : Boolean(target && timelinePlaybackTargetEquals(target, selectedTarget));
+              // A playback target still routes transport commands when the host owns the highlight.
+              const onSelect = target || onSelectRow ? (event: TimelineSelectionEvent) => { if (target) setSelectedTarget(target); onSelectRow?.(row.id, event); } : undefined;
+              return <TimelineRowView key={row.id} row={row} index={rowQuery.start + index} target={target} selected={selected} hostSelection={Boolean(selectedRowSet)} onSelect={onSelect} labels={labels} rowHeight={rowHeight} icon={slots?.rowIcon?.(row)} actions={slots?.rowActions?.(row) ?? (renderRowActions && <span className="timeline-editor__track-actions">{renderRowActions(row)}</span>)} onRename={onRenameRow} onMove={onMoveRow} onReorder={onReorderRow} onToggle={onToggleRow} />;
             })}
             {rowCount === 0 && <div className="timeline-editor__empty">{slots?.emptyState ?? labels.empty}</div>}
           </div>
@@ -1905,6 +1984,7 @@ function TimelineRowView({
   index,
   target,
   selected,
+  hostSelection,
   onSelect,
   labels,
   rowHeight,
@@ -1919,7 +1999,9 @@ function TimelineRowView({
   index: number;
   target?: TimelinePlaybackTarget;
   selected: boolean;
-  onSelect: (target: TimelinePlaybackTarget) => void;
+  /** The highlight comes from `selectedRowIds` rather than the playback target. */
+  hostSelection: boolean;
+  onSelect?: (event: TimelineSelectionEvent) => void;
   labels: TimelineEditorLabels;
   rowHeight: number;
   actions?: ReactNode;
@@ -1937,22 +2019,23 @@ function TimelineRowView({
     if (row.kind === "group" && onMove && (!onReorder || (fraction > 0.25 && fraction < 0.75))) return "inside";
     return onReorder ? (fraction < 0.5 ? "before" : "after") : null;
   };
-  const targetProps = target ? {
+  const name = target ? labels.selectTarget(row.label) : labels.selectRow(row.label);
+  const targetProps = onSelect ? {
     role: "button" as const,
     tabIndex: 0,
     "aria-pressed": selected,
-    "aria-label": labels.selectTarget(row.label),
-    title: labels.selectTarget(row.label),
-    onClick: () => onSelect(target),
+    "aria-label": name,
+    title: name,
+    onClick: (event: React.MouseEvent<HTMLElement>) => onSelect(selectionEvent(event)),
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        onSelect(target);
+        onSelect(selectionEvent(event));
       }
     },
   } : {};
   return (
-    <TimelineTooltip><div className={`timeline-editor__row timeline-editor__row--${row.kind}${target ? " timeline-editor__row--target" : ""}${selected ? " is-target-selected" : ""}${dropPosition === "inside" ? " is-drop-target" : ""}`}
+    <TimelineTooltip><div className={`timeline-editor__row timeline-editor__row--${row.kind}${target ? " timeline-editor__row--target" : ""}${onSelect && !target ? " timeline-editor__row--selectable" : ""}${selected ? hostSelection ? " is-selected" : " is-target-selected" : ""}${dropPosition === "inside" ? " is-drop-target" : ""}`}
       data-depth={row.depth} data-drop-position={dropPosition ?? undefined} draggable={Boolean((onMove || onReorder) && !row.locked)}
       onDragStart={event => { if ((event.target as HTMLElement).closest("input, button, .timeline-editor__row-actions")) { event.preventDefault(); return; } event.dataTransfer.setData("application/x-timeline-row", row.id); event.dataTransfer.effectAllowed = "move"; }}
       onDragOver={event => { const position = placement(event); setDropPosition(position); if (position) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } }}
