@@ -1,8 +1,10 @@
 import { TimelineTooltip } from "./TimelineTooltip";
 import { useRef } from "react";
 import type { TimeRange } from "../core/contracts";
+import type { TimelineEditorLabels } from "./TimelineEditor";
 
-export function PlaybackRangeHandles({ range, viewStart, scale, scrollLeft, width, fps, snap = true, displayMode, onPreview, onChange }: {
+export function PlaybackRangeHandles({ labels, range, viewStart, scale, scrollLeft, width, fps, snap = true, displayMode, onPreview, onChange }: {
+  labels: Pick<TimelineEditorLabels, "playbackRangeStart" | "playbackRangeEnd" | "playbackRangeHint">;
   range: TimeRange; viewStart: number; scale: number; scrollLeft: number; width: number; fps: number; snap?: boolean;
   displayMode: "frames" | "seconds"; onPreview(range: TimeRange | null): void; onChange(range: TimeRange): void;
 }) {
@@ -21,10 +23,10 @@ export function PlaybackRangeHandles({ range, viewStart, scale, scrollLeft, widt
   return <>{(["start", "end"] as const).map(edge => {
     const x = (range[edge] - viewStart) * scale - scrollLeft;
     if ((x < 0 || x > width) && drag.current?.edge !== edge) return null;
-    const label = `Playback range ${edge}`;
+    const label = edge === "start" ? labels.playbackRangeStart : labels.playbackRangeEnd;
     const value = displayMode === "frames" ? `${Math.round(range[edge] * fps)} f` : `${range[edge].toFixed(2)} s`;
     return <TimelineTooltip key={edge}><div role="slider" tabIndex={0} aria-label={label} aria-orientation="horizontal" aria-valuenow={range[edge]}
-      aria-valuetext={value} title={`${label}: ${value} · Drag or Left/Right · Hold Alt during drag to bypass snapping`}
+      aria-valuetext={value} title={`${label}: ${value} · ${labels.playbackRangeHint}`}
       className={`timeline-editor__playback-handle timeline-editor__playback-handle--${edge}`}
       style={{ left: Math.max(3, Math.min(width - 9, x - (edge === "end" ? 8 : 0))) }}
       onPointerDown={event => {
