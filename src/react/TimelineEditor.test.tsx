@@ -4,7 +4,7 @@ import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { timelineId, type TimelineDataSource } from "../core/contracts";
 import type { TimelinePlaybackController, TimelinePlaybackSnapshot } from "../core/playback";
-import { TimelineEditor } from "./TimelineEditor";
+import { DEFAULT_TIMELINE_EDITOR_LABELS, TimelineEditor, type TimelineEditorLabels } from "./TimelineEditor";
 
 const target = { instanceId: "test-instance", clipIndex: 1 };
 const rowId = timelineId<"row">("target-row");
@@ -811,4 +811,79 @@ it("uses host tooltips without native titles and preserves transport/editing", (
   expect(view.container.querySelector('[data-host-tooltip="Clear loop range"]')).not.toBeNull();
   view.rerender(<TimelineEditor dataSource={source()} playbackController={playback} />);
   expect(screen.getByRole("button", { name: "Play" }).getAttribute("title")).toContain("Play / Pause");
+});
+
+it("routes every user-visible string through labels", () => {
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+  // Every label becomes a sentinel; host data uses words outside the defaults.
+  const sentinels = Object.fromEntries(Object.entries(DEFAULT_TIMELINE_EDITOR_LABELS).map(([key, value]) =>
+    [key, typeof value === "function" ? () => `⟦${key}⟧` : `⟦${key}⟧`])) as unknown as TimelineEditorLabels;
+  const english = new Set<string>();
+  for (const value of Object.values(DEFAULT_TIMELINE_EDITOR_LABELS) as Array<string | ((arg: never) => string)>) {
+    const texts = typeof value === "function"
+      ? (["default", "ue", "unity", "maya", 30, "‹›"] as never[]).map(arg => { try { return value(arg); } catch { return ""; } })
+      : [value];
+    for (const text of texts) for (const word of text.match(/[A-Za-z]{2,}/g) ?? []) english.add(word.toLowerCase());
+  }
+  const groupId = timelineId<"row">("group-row");
+  const lockedId = timelineId<"row">("locked-row");
+  const rowsFor = (expanded: boolean) => [
+    { id: groupId, label: "群", kind: "group" as const, depth: 0, expanded },
+    { id: rowId, label: "軌道", kind: "track" as const, depth: 1, color: "#678", muted: true },
+    { id: lockedId, label: "固定", kind: "track" as const, depth: 1, locked: true },
+  ];
+  const clip = { kind: "clip" as const, id: timelineId<"clip">("clip"), rowId, label: "素材", color: "#fff", range: { start: 1, end: 4 }, disabled: true, waveform: [0.2, 0.8, 0.4] };
+  const cue = { kind: "event-cue" as const, id: timelineId<"cue">("cue"), rowId, label: "合図", color: "#f80", time: 6 };
+  const editing = { selectedClipId: null, canEditClip: () => true, canDropFiles: () => true, onSelectClip: vi.fn(), onOpenClipProperties: vi.fn(),
+    onResizeClip: vi.fn(), onMoveClip: vi.fn(), onDropFiles: vi.fn(), onDelete: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() };
+  const eventEditing = { selectedId: null, canEdit: () => true, onSelect: vi.fn(), onMove: vi.fn(), onOpenProperties: vi.fn(), onDelete: vi.fn() };
+  // Together the cases reach every conditional string: paused/playing, Snap on/off,
+  // frames/seconds, expanded/collapsed groups, the Unity hint and the empty state.
+  const cases = [
+    { rows: rowsFor(true), playing: false, view: { keyboardPreset: "default" as const, snap: true, displayMode: "frames" as const } },
+    { rows: rowsFor(false), playing: true, view: { keyboardPreset: "unity" as const, snap: false, displayMode: "seconds" as const } },
+    { rows: [], playing: false, view: {} },
+  ];
+  const leftovers = new Set<string>();
+  const seen = new Set<string>();
+  for (const { rows, playing, view: initialViewState } of cases) {
+    const data: TimelineDataSource = { ...source(), getRowCount: () => rows.length, getRows: () => rows, getItems: () => rows.length ? [clip, cue] : [] };
+    const view = render(<TimelineEditor dataSource={data} playbackController={controller({ playing, looping: true, loopRange: { start: 2, end: 5 } })}
+      labels={sentinels} editing={editing} eventEditing={eventEditing} initialViewState={initialViewState}
+      sidebar={{ title: "属性", content: <span>内容</span> }} onChangePlaybackRange={vi.fn()} onMoveRow={vi.fn()} onReorderRow={vi.fn()}
+      onToggleRow={vi.fn()} onRenameRow={vi.fn()} />);
+    view.container.querySelector("details")!.open = true;
+    fireEvent.click(screen.getByRole("button", { name: "⟦toggleSidebar⟧" }));
+    const texts: string[] = [];
+    const collect = () => {
+      texts.push(view.container.textContent ?? "");
+      for (const element of view.container.querySelectorAll("*")) {
+        for (const name of ["aria-label", "aria-valuetext", "title", "placeholder", "alt"]) {
+          const value = element.getAttribute(name);
+          if (value) texts.push(value);
+        }
+      }
+    };
+    collect();
+    // Inline editors replace their buttons; open them one at a time.
+    fireEvent.click(screen.getByRole("button", { name: "⟦currentTime⟧" }));
+    collect();
+    const rowLabel = view.container.querySelector(".timeline-editor__row-label");
+    if (rowLabel) fireEvent.doubleClick(rowLabel);
+    collect();
+    for (const text of texts) for (const key of text.match(/⟦\w+⟧/g) ?? []) seen.add(key.slice(1, -1));
+    // Shortcut keys appended after a sentinel are key names, not labels.
+    for (const text of texts) {
+      for (const word of text.replace(/⟦\w+⟧( \([^)]*\))?/g, " ").match(/[A-Za-z]{2,}/g) ?? []) {
+        if (english.has(word.toLowerCase())) leftovers.add(`${word} in "${text}"`);
+      }
+    }
+    view.unmount();
+  }
+  width.mockRestore();
+  height.mockRestore();
+  expect([...leftovers]).toEqual([]);
+  // A label that never renders here would let its hard-coded replacement slip through.
+  expect(Object.keys(DEFAULT_TIMELINE_EDITOR_LABELS).filter(key => !seen.has(key))).toEqual([]);
 });

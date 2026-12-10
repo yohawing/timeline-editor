@@ -1,6 +1,7 @@
 import { TimelineTooltip } from "./TimelineTooltip";
 import { useRef, useState } from "react";
 import type { TimeRange, TimelineEventCue } from "../core/contracts";
+import type { TimelineEditorLabels } from "./TimelineEditor";
 
 /** Optional event editing; data, evaluation and history remain host-owned. */
 export interface TimelineEventEditing {
@@ -12,8 +13,8 @@ export interface TimelineEventEditing {
   onDelete?(id: TimelineEventCue["id"]): void;
 }
 
-export function EventCue({ cue, editing, rowIndex, rowHeight, scale, range, fps, snap, displayMode }: {
-  cue: TimelineEventCue; editing: TimelineEventEditing; rowIndex: number; rowHeight: number;
+export function EventCue({ cue, labels, editing, rowIndex, rowHeight, scale, range, fps, snap, displayMode }: {
+  cue: TimelineEventCue; labels: Pick<TimelineEditorLabels, "event" | "eventPropertiesHint">; editing: TimelineEventEditing; rowIndex: number; rowHeight: number;
   scale: number; range: TimeRange; fps: number; snap: boolean; displayMode: "frames" | "seconds";
 }) {
   const [preview, setPreview] = useState<number | null>(null);
@@ -31,8 +32,8 @@ export function EventCue({ cue, editing, rowIndex, rowHeight, scale, range, fps,
   const hitLeft = Math.max(0, Math.min((range.end - range.start) * scale - 20, x - 10));
   const formatted = displayMode === "frames" ? `${Math.round(time * fps)} f` : `${time.toFixed(2)} s`;
   return <TimelineTooltip><button type="button" className={`timeline-editor__event-cue${editing.selectedId === cue.id ? " is-selected" : ""}${cue.disabled ? " is-disabled" : ""}`}
-    aria-label={`Event ${cue.label}`} aria-pressed={editing.selectedId === cue.id} data-time={time}
-    title={`${cue.label} · ${formatted}${editing.onOpenProperties ? " · Double-click for properties" : ""}`}
+    aria-label={labels.event(cue.label)} aria-pressed={editing.selectedId === cue.id} data-time={time}
+    title={`${cue.label} · ${formatted}${editing.onOpenProperties ? ` · ${labels.eventPropertiesHint}` : ""}`}
     style={{ left: hitLeft, top: rowIndex * rowHeight, height: rowHeight, color: cue.color }}
     onPointerDown={event => {
       if (event.button !== 0) return;

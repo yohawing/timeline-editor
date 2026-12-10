@@ -306,12 +306,26 @@ variable as the DOM, so a host font override reaches both layers.
 
 ### Labels and transport icons
 
-`labels?: Partial<TimelineEditorLabels>` replaces the editor-chrome strings: the
-root and title, toolbar names and tooltips (transport, Snap, rate, current time,
-settings), the Tracks heading, row target names, Muted/Locked badges and the
-empty state. Missing keys use `DEFAULT_TIMELINE_EDITOR_LABELS` (English; the
-heading stays `TRACKS`). Toolbar tooltips still append the active preset's
-shortcut key. Settings-panel fields and editing hints are not covered yet.
+`labels?: Partial<TimelineEditorLabels>` replaces every user-visible string the
+editor renders, including visible text, aria-labels and tooltips, so a host can
+localise it fully. Missing keys use `DEFAULT_TIMELINE_EDITOR_LABELS` (English; the
+heading stays `TRACKS`). Keys that take an argument are functions, for example
+`` selectTarget: rowLabel => `${rowLabel} を選択` ``. Composed tooltips keep their
+`·` and `:` separators, and toolbar tooltips still append the active preset's
+shortcut key.
+
+| Area | Keys |
+| --- | --- |
+| Root and toolbar | `editor`, `title`, `transport`, `skipToStart`, `previousFrame`, `play`, `pause`, `playPause`, `nextFrame`, `skipToEnd`, `loop`, `toggleLoop`, `snap`, `snapOn`, `snapOff`, `snapBypassHint`, `snapBypassHintUnity`, `playbackRate`, `enterPlaybackRate`, `currentTime`, `currentFrame`, `currentSeconds`, `enterCurrentTime`, `settings` |
+| Settings panel | `settingsControls`, `operationPreset`, `operationPresetName(preset)`, `autoScroll`, `settingsDisplay`, `timeDisplay`, `frames`, `seconds`, `frameRate`, `framesPerSecond(fps)`, `settingsPlayback`, `rangeStart`, `rangeEnd`, `playbackStartTime`, `playbackEndTime`, `speed`, `playbackSpeed` |
+| Tracks and rows | `tracks`, `empty`, `trackPanelWidth`, `ungroupDropHint`, `selectTarget(rowLabel)`, `expandGroup`, `collapseGroup`, `expandRow(rowLabel)`, `collapseRow(rowLabel)`, `trackName`, `renameHint`, `muted`, `locked` |
+| Ruler and view range | `seekTimeline`, `timelineScrubber`, `loopRange`, `loopRangeHint`, `clearLoopRange`, `playbackStart`, `playbackEnd`, `playbackRangeStart`, `playbackRangeEnd`, `playbackRangeHint`, `viewRange`, `viewRangeHint` |
+| Clip and event editing | `clip(clipLabel)`, `clipDisabled`, `trimClipStart`, `trimClipEnd`, `audioWaveform`, `event(eventLabel)`, `eventPropertiesHint` |
+| Sidebar | `toggleSidebar(title)`, `closeSidebar(title)`, `resizeSidebar(title)` |
+
+Not labels: shortcut key names (`Space`, `Ctrl+Up`), time units (`f`, `s`, `1x`,
+ruler `1.0s`), host data (row, clip and event labels, the sidebar title, frame-rate
+option labels) and `onDiagnostic` messages, which are for the host rather than the user.
 
 `slots.playIcon`, `slots.pauseIcon` and `slots.loopIcon` replace the built-in
 transport icons; the buttons keep their `labels` names. The Play/Pause button

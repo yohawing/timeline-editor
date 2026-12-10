@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 /** Local view state only; hosts may still set the initial width with CSS. */
-export function TrackDivider({ onResize }: { onResize(width: number | null): void }) {
+export function TrackDivider({ label, onResize }: { label: string; onResize(width: number | null): void }) {
   const handle = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState({ width: 212, max: 480 });
   useEffect(() => {
@@ -17,7 +17,7 @@ export function TrackDivider({ onResize }: { onResize(width: number | null): voi
   const drag = useRef<{ pointer: number; x: number; width: number } | null>(null);
   const width = (element: HTMLElement) => element.parentElement?.querySelector(".timeline-editor__tree-heading")?.getBoundingClientRect().width ?? 212;
   const clamp = (element: HTMLElement, value: number) => Math.max(120, Math.min(Math.max(120, (element.parentElement?.clientWidth ?? 480) - 160), value));
-  return <div ref={handle} aria-valuenow={Math.round(measured.width)} aria-valuemin={120} aria-valuemax={measured.max} className="timeline-editor__track-divider" role="separator" aria-label="Track panel width" aria-orientation="vertical" tabIndex={0}
+  return <div ref={handle} aria-valuenow={Math.round(measured.width)} aria-valuemin={120} aria-valuemax={measured.max} className="timeline-editor__track-divider" role="separator" aria-label={label} aria-orientation="vertical" tabIndex={0}
     style={{ touchAction: "none" } as CSSProperties}
     onPointerDown={event => {
       if (event.button !== 0) return;

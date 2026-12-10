@@ -129,11 +129,14 @@ export interface TimelineEditorSlots {
 }
 
 /**
- * Strings for the editor chrome: root, title, toolbar, Tracks heading, rows and
- * empty state. Pass a partial object through `labels`; missing keys use these
+ * Every user-visible string the editor renders: visible text, aria-labels and
+ * tooltips. Pass a partial object through `labels`; missing keys use these
  * English defaults. Toolbar tooltips append the active preset's shortcut key.
+ * Shortcut key names, time units (`f`, `s`, `x`) and host data (row, clip and
+ * event labels, the sidebar title) are not labels.
  */
 export interface TimelineEditorLabels {
+  // Root, toolbar and transport
   editor: string;
   title: string;
   transport: string;
@@ -147,6 +150,12 @@ export interface TimelineEditorLabels {
   loop: string;
   toggleLoop: string;
   snap: string;
+  /** Snap tooltip: `${snap}: ${snapOn | snapOff} · ${bypass hint}`. */
+  snapOn: string;
+  snapOff: string;
+  snapBypassHint: string;
+  /** Unity preset variant, where Alt+drag pans. */
+  snapBypassHintUnity: string;
   playbackRate: string;
   enterPlaybackRate: string;
   currentTime: string;
@@ -154,11 +163,70 @@ export interface TimelineEditorLabels {
   currentSeconds: string;
   enterCurrentTime: string;
   settings: string;
+  // Settings panel
+  settingsControls: string;
+  operationPreset: string;
+  operationPresetName: (preset: TimelineKeyboardPreset) => string;
+  autoScroll: string;
+  settingsDisplay: string;
+  timeDisplay: string;
+  frames: string;
+  seconds: string;
+  frameRate: string;
+  /** Read-only frame rate shown when the host offers no picker. */
+  framesPerSecond: (fps: number) => string;
+  settingsPlayback: string;
+  /** Field labels; the time unit follows in parentheses. */
+  rangeStart: string;
+  rangeEnd: string;
+  playbackStartTime: string;
+  playbackEndTime: string;
+  speed: string;
+  playbackSpeed: string;
+  // Tracks and rows
   tracks: string;
   empty: string;
+  trackPanelWidth: string;
+  /** Tree heading tooltip when `onMoveRow` is set. */
+  ungroupDropHint: string;
   selectTarget: (rowLabel: string) => string;
+  expandGroup: string;
+  collapseGroup: string;
+  expandRow: (rowLabel: string) => string;
+  collapseRow: (rowLabel: string) => string;
+  trackName: string;
+  /** Row label tooltip when renaming is available: `${row label} · ${renameHint}`. */
+  renameHint: string;
   muted: string;
   locked: string;
+  // Ruler, viewport and view range
+  seekTimeline: string;
+  timelineScrubber: string;
+  loopRange: string;
+  loopRangeHint: string;
+  clearLoopRange: string;
+  playbackStart: string;
+  playbackEnd: string;
+  playbackRangeStart: string;
+  playbackRangeEnd: string;
+  /** Playback range handle tooltip: `${name}: ${time} · ${playbackRangeHint}`. */
+  playbackRangeHint: string;
+  viewRange: string;
+  viewRangeHint: string;
+  // Clip and event editing
+  clip: (clipLabel: string) => string;
+  /** Clip tooltip suffix in parentheses for disabled clips. */
+  clipDisabled: string;
+  trimClipStart: string;
+  trimClipEnd: string;
+  audioWaveform: string;
+  event: (eventLabel: string) => string;
+  /** Event cue tooltip suffix when `onOpenProperties` is set. */
+  eventPropertiesHint: string;
+  // Sidebar
+  toggleSidebar: (sidebarTitle: string) => string;
+  closeSidebar: (sidebarTitle: string) => string;
+  resizeSidebar: (sidebarTitle: string) => string;
 }
 
 export const DEFAULT_TIMELINE_EDITOR_LABELS: Readonly<TimelineEditorLabels> = {
@@ -175,6 +243,10 @@ export const DEFAULT_TIMELINE_EDITOR_LABELS: Readonly<TimelineEditorLabels> = {
   loop: "Loop",
   toggleLoop: "Toggle loop playback",
   snap: "Snap to frames",
+  snapOn: "On",
+  snapOff: "Off",
+  snapBypassHint: "Alt-drag to bypass",
+  snapBypassHintUnity: "Hold Alt after starting a drag to bypass; Alt+drag pans",
   playbackRate: "Playback rate",
   enterPlaybackRate: "Enter playback rate",
   currentTime: "Current time",
@@ -182,11 +254,58 @@ export const DEFAULT_TIMELINE_EDITOR_LABELS: Readonly<TimelineEditorLabels> = {
   currentSeconds: "Current seconds",
   enterCurrentTime: "Click to enter current time",
   settings: "Timeline settings",
+  settingsControls: "Controls",
+  operationPreset: "Operation preset",
+  operationPresetName: preset => keyboardPresets[preset].label,
+  autoScroll: "Auto scroll",
+  settingsDisplay: "Display",
+  timeDisplay: "Time display",
+  frames: "Frames",
+  seconds: "Seconds",
+  frameRate: "Frame rate",
+  framesPerSecond: fps => `${fps} fps`,
+  settingsPlayback: "Playback",
+  rangeStart: "Start",
+  rangeEnd: "End",
+  playbackStartTime: "Playback start time",
+  playbackEndTime: "Playback end time",
+  speed: "Speed",
+  playbackSpeed: "Playback speed",
   tracks: "TRACKS",
   empty: "No timeline tracks",
+  trackPanelWidth: "Track panel width",
+  ungroupDropHint: "Drop a track here to remove it from its group",
   selectTarget: rowLabel => `Select playback target ${rowLabel}`,
+  expandGroup: "Expand group",
+  collapseGroup: "Collapse group",
+  expandRow: rowLabel => `Expand ${rowLabel}`,
+  collapseRow: rowLabel => `Collapse ${rowLabel}`,
+  trackName: "Track name",
+  renameHint: "Double-click to rename",
   muted: "M",
   locked: "L",
+  seekTimeline: "Seek timeline",
+  timelineScrubber: "Timeline scrubber",
+  loopRange: "Loop range",
+  loopRangeHint: "Drag to set a loop range. Double-click to clear.",
+  clearLoopRange: "Clear loop range",
+  playbackStart: "Playback start",
+  playbackEnd: "Playback end",
+  playbackRangeStart: "Playback range start",
+  playbackRangeEnd: "Playback range end",
+  playbackRangeHint: "Drag or Left/Right · Hold Alt during drag to bypass snapping",
+  viewRange: "Timeline view range",
+  viewRangeHint: "Drag to pan. Drag the ends to zoom. Double-click to fit the clip. Wheel: zoom, Shift+wheel: pan, Ctrl+wheel: row height.",
+  clip: clipLabel => `Clip ${clipLabel}`,
+  clipDisabled: "Disabled",
+  trimClipStart: "Trim clip start",
+  trimClipEnd: "Trim clip end",
+  audioWaveform: "Audio waveform",
+  event: eventLabel => `Event ${eventLabel}`,
+  eventPropertiesHint: "Double-click for properties",
+  toggleSidebar: sidebarTitle => `Toggle ${sidebarTitle}`,
+  closeSidebar: sidebarTitle => `Close ${sidebarTitle}`,
+  resizeSidebar: sidebarTitle => `Resize ${sidebarTitle}`,
 };
 
 export interface TimelineViewState {
@@ -259,7 +378,7 @@ export interface TimelineEditorProps {
   onDiagnostic?: (diagnostic: TimelineDiagnostic) => void;
   onPerformanceSummary?: (summary: TimelinePerformanceSummary) => void;
   slots?: TimelineEditorSlots;
-  /** Replace editor-chrome strings, for example to localize them. */
+  /** Replace user-visible strings (text, aria-labels, tooltips), for example to localize them. */
   labels?: Partial<TimelineEditorLabels>;
 }
 
@@ -893,7 +1012,7 @@ export function TimelineEditor({
     }
     return targets;
   }, [dataSource, revision, rows]);
-  const clipEditing = useClipEditing({ editing, dataSource, viewport: timelineViewportRef, scale: pixelsPerSecond, rowHeight, range, fps, displayMode, snap, scrollLeft: scroll.left, width: viewport.width });
+  const clipEditing = useClipEditing({ editing, labels, dataSource, viewport: timelineViewportRef, scale: pixelsPerSecond, rowHeight, range, fps, displayMode, snap, scrollLeft: scroll.left, width: viewport.width });
   const editableClips = editing ? dataSource.getItems(visibleQuery).filter(item => item.kind === "clip" && editing.canEditClip(item)) : [];
   const commandTarget = resolveTimelinePlaybackTarget(selectedTarget, playbackSnapshot);
   useEffect(() => {
@@ -1537,7 +1656,7 @@ export function TimelineEditor({
             <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle(labels.nextFrame, "next")} aria-label={labels.nextFrame} onClick={() => stepFrame(1)}><NavigateNextIcon /></button></TimelineTooltip>
             <TimelineTooltip><button type="button" className="timeline-editor__button" disabled={duration <= 0} title={shortcutTitle(labels.skipToEnd, "end")} aria-label={labels.skipToEnd} onClick={() => seekTo(playbackRange.end)}><SkipNextIcon /></button></TimelineTooltip>
             <TimelineTooltip><button type="button" className={`timeline-editor__button${playbackSnapshot.looping ? " is-active" : ""}`} disabled={!canTransport} title={shortcutTitle(labels.toggleLoop, "loop")} aria-label={labels.loop} onClick={() => dispatchTransport({ type: "setLooping", looping: !playbackSnapshot.looping })}>{slots?.loopIcon ?? <RepeatIcon />}</button></TimelineTooltip>
-            <TimelineTooltip><button type="button" className={`timeline-editor__button${snap ? " is-active" : ""}`} aria-label={labels.snap} aria-pressed={snap} title={`${labels.snap}: ${snap ? "On" : "Off"} · ${keyboardPreset === "unity" ? "Hold Alt after starting a drag to bypass; Alt+drag pans" : "Alt-drag to bypass"}`} onClick={() => setSnap(!snap)}><SnapIcon /></button></TimelineTooltip>
+            <TimelineTooltip><button type="button" className={`timeline-editor__button${snap ? " is-active" : ""}`} aria-label={labels.snap} aria-pressed={snap} title={`${labels.snap}: ${snap ? labels.snapOn : labels.snapOff} · ${keyboardPreset === "unity" ? labels.snapBypassHintUnity : labels.snapBypassHint}`} onClick={() => setSnap(!snap)}><SnapIcon /></button></TimelineTooltip>
             <EditableNumber value={playbackRate} display={formatTimelineRate(playbackRate)}
               label={labels.playbackRate} title={labels.enterPlaybackRate} disabled={!canTransport}
               className={`timeline-editor__button timeline-editor__button--rate${playbackRate !== 1 ? " is-active" : ""}`}
@@ -1559,33 +1678,33 @@ export function TimelineEditor({
           }}>
             <TimelineTooltip><summary className="timeline-editor__button" aria-label={labels.settings} title={labels.settings}><SettingsIcon /></summary></TimelineTooltip>
             <div className="timeline-editor__settings-panel" style={{ maxHeight: viewport.height }}>
-              <span className="timeline-editor__settings-heading">Controls</span>
-              <label>Operation preset
-                <select aria-label="Operation preset" value={keyboardPreset} onChange={event => setKeyboardPreset(normalizeKeyboardPreset(event.target.value))}>
-                  {Object.entries(keyboardPresets).map(([value, preset]) => <option key={value} value={value}>{preset.label}</option>)}
+              <span className="timeline-editor__settings-heading">{labels.settingsControls}</span>
+              <label>{labels.operationPreset}
+                <select aria-label={labels.operationPreset} value={keyboardPreset} onChange={event => setKeyboardPreset(normalizeKeyboardPreset(event.target.value))}>
+                  {(Object.keys(keyboardPresets) as TimelineKeyboardPreset[]).map(preset => <option key={preset} value={preset}>{labels.operationPresetName(preset)}</option>)}
                 </select>
               </label>
-              <label>Auto scroll
-                <input type="checkbox" aria-label="Auto scroll" checked={autoScroll} onChange={event => setAutoScroll(event.target.checked)} />
+              <label>{labels.autoScroll}
+                <input type="checkbox" aria-label={labels.autoScroll} checked={autoScroll} onChange={event => setAutoScroll(event.target.checked)} />
               </label>
-              <span className="timeline-editor__settings-heading">Display</span>
-              <label>Time display
-                <select aria-label="Time display" value={displayMode} onChange={event => setDisplayMode(event.target.value as "frames" | "seconds")}>
-                  <option value="frames">Frames</option><option value="seconds">Seconds</option>
+              <span className="timeline-editor__settings-heading">{labels.settingsDisplay}</span>
+              <label>{labels.timeDisplay}
+                <select aria-label={labels.timeDisplay} value={displayMode} onChange={event => setDisplayMode(event.target.value as "frames" | "seconds")}>
+                  <option value="frames">{labels.frames}</option><option value="seconds">{labels.seconds}</option>
                 </select>
               </label>
-              <label>Frame rate
+              <label>{labels.frameRate}
                 {frameRateOptions ? (
                   <select
                     className="timeline-editor__fps timeline-editor__fps-select"
-                    aria-label="Frame rate"
+                    aria-label={labels.frameRate}
                     value={frameRateValue ?? String(fps)}
                     onChange={(event) => onFrameRateChange?.(event.target.value)}
                   >
                     {frameRateOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 ) : onFrameRateChange ? (
-                  <input key={fps} type="number" aria-label="Frame rate" defaultValue={fps} step="any"
+                  <input key={fps} type="number" aria-label={labels.frameRate} defaultValue={fps} step="any"
                     onBlur={event => {
                       const value = Number(event.currentTarget.value);
                       if (event.currentTarget.value.trim() && Number.isFinite(value) && value > 0 && value !== fps) onFrameRateChange(String(value));
@@ -1597,14 +1716,14 @@ export function TimelineEditor({
                       if (event.key === "Escape") { event.preventDefault(); event.currentTarget.value = String(fps); event.currentTarget.blur(); }
                     }} />
                 ) : (
-                  <span className="timeline-editor__fps">{fps} fps</span>
+                  <span className="timeline-editor__fps">{labels.framesPerSecond(fps)}</span>
                 )}
               </label>
-              <span className="timeline-editor__settings-heading">Playback</span>
+              <span className="timeline-editor__settings-heading">{labels.settingsPlayback}</span>
               {(["start", "end"] as const).map(edge => {
                 const displayed = displayMode === "frames" ? Math.round(playbackRange[edge] * fps) : playbackRange[edge];
-                return <label key={edge}> {edge === "start" ? "Start" : "End"} ({displayMode === "frames" ? "f" : "s"})
-                  <input key={`${displayed}:${displayMode}:${fps}`} type="number" aria-label={`Playback ${edge} time`}
+                return <label key={edge}> {edge === "start" ? labels.rangeStart : labels.rangeEnd} ({displayMode === "frames" ? "f" : "s"})
+                  <input key={`${displayed}:${displayMode}:${fps}`} type="number" aria-label={edge === "start" ? labels.playbackStartTime : labels.playbackEndTime}
                     defaultValue={displayed} step={displayMode === "frames" ? 1 : 1 / fps}
                     disabled={!canTransport || !onChangePlaybackRange}
                     onBlur={event => { event.currentTarget.value = String(displayed); }}
@@ -1627,20 +1746,20 @@ export function TimelineEditor({
                     }} />
                 </label>;
               })}
-              <label>Speed
-                <EditableNumber value={playbackRate} label="Playback speed" inputClassName="timeline-editor__rate-input" disabled={!canTransport} isValid={rate => rate > 0} onCommit={rate => dispatchTransport({ type: "setRate", rate })} />
+              <label>{labels.speed}
+                <EditableNumber value={playbackRate} label={labels.playbackSpeed} inputClassName="timeline-editor__rate-input" disabled={!canTransport} isValid={rate => rate > 0} onCommit={rate => dispatchTransport({ type: "setRate", rate })} />
               </label>
               {slots?.settings}
             </div>
           </details>
             {slots?.toolbarEnd}
-            {sidebar && <TimelineTooltip><button type="button" className="timeline-editor__button timeline-editor__sidebar-toggle" aria-label={`Toggle ${sidebar.title}`} title={`Toggle ${sidebar.title}`} aria-controls={sidebarId} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(open => !open)}>{sidebar.title}</button></TimelineTooltip>}
+            {sidebar && <TimelineTooltip><button type="button" className="timeline-editor__button timeline-editor__sidebar-toggle" aria-label={labels.toggleSidebar(sidebar.title)} title={labels.toggleSidebar(sidebar.title)} aria-controls={sidebarId} aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(open => !open)}>{sidebar.title}</button></TimelineTooltip>}
           </div>
         </div>
       </header>
       <div className="timeline-editor__body">
-        <TrackDivider onResize={setTreeWidth} />
-        <TimelineTooltip><div className="timeline-editor__tree-heading" title={onMoveRow ? "Drop a track here to remove it from its group" : undefined}
+        <TrackDivider label={labels.trackPanelWidth} onResize={setTreeWidth} />
+        <TimelineTooltip><div className="timeline-editor__tree-heading" title={onMoveRow ? labels.ungroupDropHint : undefined}
           onDragOver={event => { if (onMoveRow && event.dataTransfer.types.includes("application/x-timeline-row")) event.preventDefault(); }}
           onDrop={event => { const id = event.dataTransfer.getData("application/x-timeline-row"); if (onMoveRow && id) { event.preventDefault(); onMoveRow(id as TimelineRow["id"], null); } }}><span>{labels.tracks}</span><div className="timeline-editor__slot">{slots?.tracksHeaderEnd}</div></div></TimelineTooltip>
         <div className="timeline-editor__tree-viewport" ref={treeViewportRef} onScroll={onTreeScroll}>
@@ -1662,19 +1781,19 @@ export function TimelineEditor({
           <div
             className="timeline-editor__ruler"
             ref={rulerRef}
-            aria-label="Seek timeline"
+            aria-label={labels.seekTimeline}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={(event) => finishScrub(event, false)}
             onPointerCancel={(event) => finishScrub(event, true)}
           >
-            {canTransport && onChangePlaybackRange && <PlaybackRangeHandles snap={snap} range={playbackRangePreview ?? playbackRange} viewStart={range.start} scale={pixelsPerSecond} scrollLeft={scroll.left} width={viewport.width} fps={fps} displayMode={displayMode} onPreview={setPlaybackRangePreview} onChange={onChangePlaybackRange} />}
+            {canTransport && onChangePlaybackRange && <PlaybackRangeHandles labels={labels} snap={snap} range={playbackRangePreview ?? playbackRange} viewStart={range.start} scale={pixelsPerSecond} scrollLeft={scroll.left} width={viewport.width} fps={fps} displayMode={displayMode} onPreview={setPlaybackRangePreview} onChange={onChangePlaybackRange} />}
             <span ref={tickWidthProbeRef} className="timeline-editor__tick timeline-editor__tick--measure" aria-hidden="true">00000000</span>
             {ticks.map((tick) => <span className="timeline-editor__tick" key={tick} style={{ left: `${Math.max(tickLabelWidth / 2, Math.min(viewport.width - tickLabelWidth / 2, ((tick - range.start) * pixelsPerSecond) - scroll.left))}px` }}>{formatTimelineTick(tick, displayMode, fps)}</span>)}
             {canTransport && playbackSnapshot.looping && <TimelineTooltip><div
               className="timeline-editor__loop-lane"
-              aria-label="Loop range"
-              title="Drag to set a loop range. Double-click to clear."
+              aria-label={labels.loopRange}
+              title={labels.loopRangeHint}
               onPointerDown={onLoopLanePointerDown}
               onPointerMove={onLoopLanePointerMove}
               onPointerUp={finishLoopDrag}
@@ -1687,7 +1806,7 @@ export function TimelineEditor({
             ref={timelineViewportRef}
             tabIndex={0}
             role="application"
-            aria-label="Timeline scrubber"
+            aria-label={labels.timelineScrubber}
             onDoubleClick={event => { const item = hitItem(event.clientX, event.clientY); if (item && sidebar) { itemEditing?.onSelect?.(item); setSidebarOpen(true); } }}
             onLostPointerCapture={event => { if (editDrag.current) finishScrub(event, true); }}
             onScroll={onScroll}
@@ -1701,15 +1820,15 @@ export function TimelineEditor({
             <div className="timeline-editor__content" style={{ width: totalWidth, height: totalHeight }} />
             <canvas className="timeline-editor__canvas" ref={canvasRef} />
             {editableClips.map(clip => clip.kind === "clip" ? clipEditing.renderClip(clip, rowQuery.start + rows.findIndex(row => row.id === clip.rowId)) : null)}
-            {eventEditing && dataSource.getItems(visibleQuery).map(item => item.kind === "event-cue" && eventEditing.canEdit(item) ? <EventCue key={item.id} cue={item} editing={eventEditing} rowIndex={rowQuery.start + rows.findIndex(row => row.id === item.rowId)} rowHeight={rowHeight} scale={pixelsPerSecond} range={range} fps={fps} snap={snap} displayMode={displayMode} /> : null)}
+            {eventEditing && dataSource.getItems(visibleQuery).map(item => item.kind === "event-cue" && eventEditing.canEdit(item) ? <EventCue key={item.id} labels={labels} cue={item} editing={eventEditing} rowIndex={rowQuery.start + rows.findIndex(row => row.id === item.rowId)} rowHeight={rowHeight} scale={pixelsPerSecond} range={range} fps={fps} snap={snap} displayMode={displayMode} /> : null)}
             {clipEditing.indicator}
-            {canTransport && [(playbackRangePreview ?? playbackRange).start, (playbackRangePreview ?? playbackRange).end].map((boundary, index) => <TimelineTooltip key={index}><div className={`timeline-editor__playback-boundary timeline-editor__playback-boundary--${index === 0 ? "start" : "end"}`} title={index === 0 ? "Playback start" : "Playback end"} style={{ left: (boundary - range.start) * pixelsPerSecond, height: Math.max(totalHeight, viewport.height) }} /></TimelineTooltip>)}
+            {canTransport && [(playbackRangePreview ?? playbackRange).start, (playbackRangePreview ?? playbackRange).end].map((boundary, index) => <TimelineTooltip key={index}><div className={`timeline-editor__playback-boundary timeline-editor__playback-boundary--${index === 0 ? "start" : "end"}`} title={index === 0 ? labels.playbackStart : labels.playbackEnd} style={{ left: (boundary - range.start) * pixelsPerSecond, height: Math.max(totalHeight, viewport.height) }} /></TimelineTooltip>)}
             <div className="timeline-editor__range-action">{slots?.diagnosticAction}</div>
           </div>
           {canTransport && playbackSnapshot.looping && loopRangeStyle && (
             <div className="timeline-editor__loop-region" style={loopRangeStyle}>
               {!loopDragPreview && (
-                <TimelineTooltip><button type="button" className="timeline-editor__loop-clear" title="Clear loop range" aria-label="Clear loop range" onClick={clearLoopRange}>×</button></TimelineTooltip>
+                <TimelineTooltip><button type="button" className="timeline-editor__loop-clear" title={labels.clearLoopRange} aria-label={labels.clearLoopRange} onClick={clearLoopRange}>×</button></TimelineTooltip>
               )}
             </div>
           )}
@@ -1726,7 +1845,7 @@ export function TimelineEditor({
         <TimelineTooltip><div
           className="timeline-editor__range-bar"
           ref={rangeBarRef}
-          title="Drag to pan. Drag the ends to zoom. Double-click to fit the clip. Wheel: zoom, Shift+wheel: pan, Ctrl+wheel: row height."
+          title={labels.viewRangeHint}
           onPointerDown={onRangeBarPointerDown}
           onPointerMove={onRangeBarPointerMove}
           onPointerUp={onRangeBarPointerUp}
@@ -1736,7 +1855,7 @@ export function TimelineEditor({
           <div
             className="timeline-editor__range-thumb"
             role="scrollbar"
-            aria-label="Timeline view range"
+            aria-label={labels.viewRange}
             aria-orientation="horizontal"
             aria-valuemin={0}
             aria-valuemax={100}
@@ -1752,7 +1871,7 @@ export function TimelineEditor({
       </div>
       {slots?.inspector && <div className="timeline-editor__inspector">{slots.inspector}</div>}
       {sidebar && <aside id={sidebarId} hidden={!sidebarOpen} className="timeline-editor__sidebar" aria-label={sidebar.title} style={sidebarWidth === undefined ? undefined : { width: `min(${sidebarWidth}px, 100%)` }}>
-        <div className="timeline-editor__sidebar-resizer" role="separator" aria-label={`Resize ${sidebar.title}`} aria-orientation="vertical" tabIndex={0}
+        <div className="timeline-editor__sidebar-resizer" role="separator" aria-label={labels.resizeSidebar(sidebar.title)} aria-orientation="vertical" tabIndex={0}
           onPointerDown={event => {
             if (event.button !== 0) return;
             event.preventDefault();
@@ -1774,7 +1893,7 @@ export function TimelineEditor({
             event.preventDefault();
             resizeSidebar(event.currentTarget, event.currentTarget.parentElement!.getBoundingClientRect().width + (event.key === "ArrowLeft" ? 16 : -16));
           }} />
-        <div className="timeline-editor__sidebar-heading"><h2 className="timeline-editor__sidebar-title">{sidebar.title}</h2><TimelineTooltip><button type="button" className="timeline-editor__button" aria-label={`Close ${sidebar.title}`} title={`Close ${sidebar.title}`} onClick={() => setSidebarOpen(false)}>×</button></TimelineTooltip></div>
+        <div className="timeline-editor__sidebar-heading"><h2 className="timeline-editor__sidebar-title">{sidebar.title}</h2><TimelineTooltip><button type="button" className="timeline-editor__button" aria-label={labels.closeSidebar(sidebar.title)} title={labels.closeSidebar(sidebar.title)} onClick={() => setSidebarOpen(false)}>×</button></TimelineTooltip></div>
         <div className="timeline-editor__sidebar-content">{sidebar.content}</div>
       </aside>}
     </section></TimelineTooltipContext.Provider>
@@ -1851,9 +1970,9 @@ function TimelineRowView({
       style={{ transform: `translateY(${index * rowHeight}px)` }} {...(actions || onRename ? {} : targetProps)}>
       <span className="timeline-editor__row-color" style={{ backgroundColor: row.color }} />
       <span aria-hidden="true" style={{ flex: `0 0 ${Math.max(0, row.depth) * 16}px` }} />
-      {row.kind === "group" && (onToggle ? <TimelineTooltip><button type="button" className="timeline-editor__row-disclosure" title={row.expanded === false ? "Expand group" : "Collapse group"} aria-label={`${row.expanded === false ? "Expand" : "Collapse"} ${row.label}`} aria-expanded={row.expanded !== false} onClick={event => { event.stopPropagation(); onToggle(row.id); }}>{row.expanded === false ? "▸" : "▾"}</button></TimelineTooltip> : <span className="timeline-editor__row-disclosure">▾</span>)}
+      {row.kind === "group" && (onToggle ? <TimelineTooltip><button type="button" className="timeline-editor__row-disclosure" title={row.expanded === false ? labels.expandGroup : labels.collapseGroup} aria-label={row.expanded === false ? labels.expandRow(row.label) : labels.collapseRow(row.label)} aria-expanded={row.expanded !== false} onClick={event => { event.stopPropagation(); onToggle(row.id); }}>{row.expanded === false ? "▸" : "▾"}</button></TimelineTooltip> : <span className="timeline-editor__row-disclosure">▾</span>)}
       {icon && <span className="timeline-editor__row-icon">{icon}</span>}
-      <RowLabel row={row} targetProps={actions || onRename ? targetProps : {}} onRename={onRename} style={{ paddingLeft: 0 }} />
+      <RowLabel row={row} labels={labels} targetProps={actions || onRename ? targetProps : {}} onRename={onRename} style={{ paddingLeft: 0 }} />
       {actions && <span className="timeline-editor__row-actions" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>{actions}</span>}
       {row.bindingId && <span className="timeline-editor__row-binding">{String(row.bindingId).replace(/^binding-/, "")}</span>}
       {row.muted && <span className="timeline-editor__row-state">{labels.muted}</span>}
