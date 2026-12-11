@@ -126,6 +126,9 @@ export interface TimelineEditorSlots {
   playIcon?: ReactNode;
   pauseIcon?: ReactNode;
   loopIcon?: ReactNode;
+  /** Group disclosure contents. Each defaults to the built-in "▾" / "▸" glyph. */
+  expandedIcon?: ReactNode;
+  collapsedIcon?: ReactNode;
 }
 
 /**
@@ -358,6 +361,14 @@ export interface TimelineEditorProps {
   onSelectKey?: (key: TimelineKey | null, event: TimelineSelectionEvent) => void;
   renderRowActions?: (row: TimelineRow) => ReactNode;
   theme?: "dark" | "light";
+  /**
+   * How item colors are painted. `"colored"` (default) fills clips and draws
+   * markers/cues with `item.color`. `"neutral"` paints clips with
+   * `--timeline-clip-bg` / `--timeline-clip-border`, keeps `item.color` only as a
+   * 2px strip along the clip's top edge, and draws markers, cues and event cues
+   * with `--timeline-marker`. Selection rendering is the same in both.
+   */
+  itemAppearance?: "colored" | "neutral";
   /** Commit a playback-boundary gesture; the host owns transport, persistence and undo. */
   onChangePlaybackRange?: (range: TimeRange) => void;
   /** Initial view preferences; persistence remains owned by the host. */
@@ -521,6 +532,11 @@ function roundedRect(
   context.closePath();
 }
 
+/** A Canvas-normalized fill (`rgba(r, g, b, 0)`, `transparent`) that paints nothing. */
+function isTransparentFill(normalized: string | CanvasGradient | CanvasPattern): boolean {
+  return typeof normalized === "string" && (normalized === "transparent" || /^rgba\([^)]*,\s*0(?:\.0*)?\)$/i.test(normalized));
+}
+
 // Use Canvas-normalized host colors; the text palette remains CSS-owned.
 function lightClipText(normalized: string, colors: CanvasColors): string {
   const hex = /^#([0-9a-f]{6})$/i.exec(normalized);
@@ -539,6 +555,7 @@ function drawItem(
   visibleRange: TimeRange,
   colors: CanvasColors,
   light = false,
+  neutral = false,
 ): void {
   const rowY = rowIndex * rowHeight;
   // Every pixel constant below was drawn for the 26px design row; scale them
@@ -551,11 +568,21 @@ function drawItem(
     const x = timeToX(item.range.start);
     const width = Math.max(3, timeToX(item.range.end) - x);
     roundedRect(context, x + 1, rowY + 4 * s, width - 2, 18 * s, 3 * s);
-    context.globalAlpha = 0.82 * opacity;
-    context.fillStyle = item.color;
+    context.globalAlpha = (neutral ? 1 : 0.82) * opacity;
+    context.fillStyle = neutral ? colors["clip-bg"] : item.color;
     const clipText = light ? lightClipText(context.fillStyle, colors) : colors["clip-text"];
     context.fill();
     context.globalAlpha = opacity;
+    // Neutral items keep the host color only as a thin strip along the top edge.
+    if (neutral && item.color) {
+      context.fillStyle = item.color;
+      if (!isTransparentFill(context.fillStyle)) {
+        context.save();
+        context.clip();
+        context.fillRect(x + 1, rowY + 4 * s, width - 2, 2 * s);
+        context.restore();
+      }
+    }
     context.strokeStyle = item.selected ? colors.selection : colors["clip-border"];
     context.lineWidth = item.selected ? 1.5 : 1;
     context.stroke();
@@ -612,7 +639,7 @@ function drawItem(
   context.save();
   context.globalAlpha = item.disabled ? 0.4 : 1;
   const x = timeToX(item.time);
-  context.fillStyle = item.color;
+  context.fillStyle = neutral ? colors.marker : item.color;
   if (item.kind === "marker") {
     context.fillRect(x, rowY + 7 * s, 1, 15 * s);
     context.beginPath();
@@ -739,6 +766,7 @@ export function TimelineEditor({
   onSelectKey,
   renderRowActions,
   theme = "dark",
+  itemAppearance = "colored",
   eventEditing,
   onRenameRow,
   onChangePlaybackRange,
@@ -1048,7 +1076,7 @@ export function TimelineEditor({
     }
     return targets;
   }, [dataSource, revision, rows]);
-  const clipEditing = useClipEditing({ editing, labels, dataSource, viewport: timelineViewportRef, scale: pixelsPerSecond, rowHeight, range, fps, displayMode, snap, scrollLeft: scroll.left, width: viewport.width });
+  const clipEditing = useClipEditing({ editing, neutral: itemAppearance === "neutral", labels, dataSource, viewport: timelineViewportRef, scale: pixelsPerSecond, rowHeight, range, fps, displayMode, snap, scrollLeft: scroll.left, width: viewport.width });
   const editableClips = editing ? dataSource.getItems(visibleQuery).filter(item => item.kind === "clip" && editing.canEditClip(item)) : [];
   const commandTarget = resolveTimelinePlaybackTarget(selectedTarget, playbackSnapshot);
   useEffect(() => {
@@ -1646,7 +1674,7 @@ export function TimelineEditor({
       const rowIndex = rowIndexById.get(item.rowId);
       if (item.kind === "clip" && editing?.canEditClip(item)) continue;
       if (item.kind === "event-cue" && eventEditing?.canEdit(item)) continue;
-      if (rowIndex != null && clippedRows.has(item.rowId)) drawItem(context, selectedItem ? { ...item, selected: item.id === selectedItem.id && item.kind === selectedItem.kind } : item, rowIndex, transform.timeToX, rowHeight, visibleTimeRange, colors, theme === "light");
+      if (rowIndex != null && clippedRows.has(item.rowId)) drawItem(context, selectedItem ? { ...item, selected: item.id === selectedItem.id && item.kind === selectedItem.kind } : item, rowIndex, transform.timeToX, rowHeight, visibleTimeRange, colors, theme === "light", itemAppearance === "neutral");
     }
     if (columns.length > 0) {
       for (const column of columns) {
@@ -1668,7 +1696,7 @@ export function TimelineEditor({
       keysPainted: columns.length > 0 ? columns.length : keys.length,
       devicePixelRatio: dpr,
     });
-  }, [colors, theme, selectedItem?.id, selectedItem?.kind, selectedKeySet, editPreview, editing, eventEditing, dataSource, devicePixelRatio, pixelsPerSecond, range.end, range.start, revision, rowHeight, rowIds, rowQuery.start, rows, scroll.left, scroll.top, visibleQuery, viewport.height, viewport.width, onPerformanceSummary, visibleTimeRange.start, visibleTimeRange.end]);
+  }, [colors, theme, itemAppearance, selectedItem?.id, selectedItem?.kind, selectedKeySet, editPreview, editing, eventEditing, dataSource, devicePixelRatio, pixelsPerSecond, range.end, range.start, revision, rowHeight, rowIds, rowQuery.start, rows, scroll.left, scroll.top, visibleQuery, viewport.height, viewport.width, onPerformanceSummary, visibleTimeRange.start, visibleTimeRange.end]);
 
   // Tick labels use a monospace font. Measuring a fixed sample tracks host font
   // size changes without coupling label layout to whichever ticks were rendered.
@@ -1686,7 +1714,7 @@ export function TimelineEditor({
   const playbackReadout = variant === "compact"
     ? formatCompactTimelineReadout(time, playbackRange, displayMode, fps)
     : formatTimelineReadout(time, playbackRange, displayMode, fps);
-  const rootClassName = ["timeline-editor", `timeline-editor--${variant}`, scrubbing ? "is-scrubbing" : "", slots?.inspector ? "has-inspector" : "", className ?? ""].filter(Boolean).join(" ");
+  const rootClassName = ["timeline-editor", `timeline-editor--${variant}`, itemAppearance === "neutral" ? "timeline-editor--neutral-items" : "", scrubbing ? "is-scrubbing" : "", slots?.inspector ? "has-inspector" : "", className ?? ""].filter(Boolean).join(" ");
 
   type UntargetedPlaybackCommand =
     | { type: "play" }
@@ -1845,7 +1873,7 @@ export function TimelineEditor({
               const selected = selectedRowSet ? selectedRowSet.has(row.id) : Boolean(target && timelinePlaybackTargetEquals(target, selectedTarget));
               // A playback target still routes transport commands when the host owns the highlight.
               const onSelect = target || onSelectRow ? (event: TimelineSelectionEvent) => { if (target) setSelectedTarget(target); onSelectRow?.(row.id, event); } : undefined;
-              return <TimelineRowView key={row.id} row={row} index={rowQuery.start + index} target={target} selected={selected} hostSelection={Boolean(selectedRowSet)} onSelect={onSelect} labels={labels} rowHeight={rowHeight} icon={slots?.rowIcon?.(row)} actions={slots?.rowActions?.(row) ?? (renderRowActions && <span className="timeline-editor__track-actions">{renderRowActions(row)}</span>)} onRename={onRenameRow} onMove={onMoveRow} onReorder={onReorderRow} onToggle={onToggleRow} />;
+              return <TimelineRowView key={row.id} row={row} index={rowQuery.start + index} target={target} selected={selected} hostSelection={Boolean(selectedRowSet)} onSelect={onSelect} labels={labels} rowHeight={rowHeight} icon={slots?.rowIcon?.(row)} expandedIcon={slots?.expandedIcon} collapsedIcon={slots?.collapsedIcon} actions={slots?.rowActions?.(row) ?? (renderRowActions && <span className="timeline-editor__track-actions">{renderRowActions(row)}</span>)} onRename={onRenameRow} onMove={onMoveRow} onReorder={onReorderRow} onToggle={onToggleRow} />;
             })}
             {rowCount === 0 && <div className="timeline-editor__empty">{slots?.emptyState ?? labels.empty}</div>}
           </div>
@@ -1899,7 +1927,7 @@ export function TimelineEditor({
             <div className="timeline-editor__content" style={{ width: totalWidth, height: totalHeight }} />
             <canvas className="timeline-editor__canvas" ref={canvasRef} />
             {editableClips.map(clip => clip.kind === "clip" ? clipEditing.renderClip(clip, rowQuery.start + rows.findIndex(row => row.id === clip.rowId)) : null)}
-            {eventEditing && dataSource.getItems(visibleQuery).map(item => item.kind === "event-cue" && eventEditing.canEdit(item) ? <EventCue key={item.id} labels={labels} cue={item} editing={eventEditing} rowIndex={rowQuery.start + rows.findIndex(row => row.id === item.rowId)} rowHeight={rowHeight} scale={pixelsPerSecond} range={range} fps={fps} snap={snap} displayMode={displayMode} /> : null)}
+            {eventEditing && dataSource.getItems(visibleQuery).map(item => item.kind === "event-cue" && eventEditing.canEdit(item) ? <EventCue key={item.id} neutral={itemAppearance === "neutral"} labels={labels} cue={item} editing={eventEditing} rowIndex={rowQuery.start + rows.findIndex(row => row.id === item.rowId)} rowHeight={rowHeight} scale={pixelsPerSecond} range={range} fps={fps} snap={snap} displayMode={displayMode} /> : null)}
             {clipEditing.indicator}
             {canTransport && [(playbackRangePreview ?? playbackRange).start, (playbackRangePreview ?? playbackRange).end].map((boundary, index) => <TimelineTooltip key={index}><div className={`timeline-editor__playback-boundary timeline-editor__playback-boundary--${index === 0 ? "start" : "end"}`} title={index === 0 ? labels.playbackStart : labels.playbackEnd} style={{ left: (boundary - range.start) * pixelsPerSecond, height: Math.max(totalHeight, viewport.height) }} /></TimelineTooltip>)}
             <div className="timeline-editor__range-action">{slots?.diagnosticAction}</div>
@@ -1990,6 +2018,8 @@ function TimelineRowView({
   rowHeight,
   actions,
   icon,
+  expandedIcon,
+  collapsedIcon,
   onMove,
   onReorder,
   onToggle,
@@ -2006,6 +2036,8 @@ function TimelineRowView({
   rowHeight: number;
   actions?: ReactNode;
   icon?: ReactNode;
+  expandedIcon?: ReactNode;
+  collapsedIcon?: ReactNode;
   onReorder?: TimelineEditorProps["onReorderRow"];
   onMove?: (rowId: TimelineRow["id"], parentId: TimelineRow["id"] | null) => void;
   onToggle?: (rowId: TimelineRow["id"]) => void;
@@ -2035,8 +2067,8 @@ function TimelineRowView({
     },
   } : {};
   return (
-    <TimelineTooltip><div className={`timeline-editor__row timeline-editor__row--${row.kind}${target ? " timeline-editor__row--target" : ""}${onSelect && !target ? " timeline-editor__row--selectable" : ""}${selected ? hostSelection ? " is-selected" : " is-target-selected" : ""}${dropPosition === "inside" ? " is-drop-target" : ""}`}
-      data-depth={row.depth} data-drop-position={dropPosition ?? undefined} draggable={Boolean((onMove || onReorder) && !row.locked)}
+    <TimelineTooltip><div className={`timeline-editor__row timeline-editor__row--${row.kind}${target ? " timeline-editor__row--target" : ""}${onSelect && !target ? " timeline-editor__row--selectable" : ""}${selected ? hostSelection ? " is-selected" : " is-target-selected" : ""}${row.muted ? " is-muted" : ""}${dropPosition === "inside" ? " is-drop-target" : ""}`}
+      data-row-id={row.id} data-depth={row.depth} data-drop-position={dropPosition ?? undefined} draggable={Boolean((onMove || onReorder) && !row.locked)}
       onDragStart={event => { if ((event.target as HTMLElement).closest("input, button, .timeline-editor__row-actions")) { event.preventDefault(); return; } event.dataTransfer.setData("application/x-timeline-row", row.id); event.dataTransfer.effectAllowed = "move"; }}
       onDragOver={event => { const position = placement(event); setDropPosition(position); if (position) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropPosition(null); }}
@@ -2050,10 +2082,10 @@ function TimelineRowView({
         if (position === "inside") onMove?.(id, row.id);
         else onReorder?.(id, row.id, position);
       }}
-      style={{ transform: `translateY(${index * rowHeight}px)` }} {...(actions || onRename ? {} : targetProps)}>
-      <span className="timeline-editor__row-color" style={{ backgroundColor: row.color }} />
-      <span aria-hidden="true" style={{ flex: `0 0 ${Math.max(0, row.depth) * 16}px` }} />
-      {row.kind === "group" && (onToggle ? <TimelineTooltip><button type="button" className="timeline-editor__row-disclosure" title={row.expanded === false ? labels.expandGroup : labels.collapseGroup} aria-label={row.expanded === false ? labels.expandRow(row.label) : labels.collapseRow(row.label)} aria-expanded={row.expanded !== false} onClick={event => { event.stopPropagation(); onToggle(row.id); }}>{row.expanded === false ? "▸" : "▾"}</button></TimelineTooltip> : <span className="timeline-editor__row-disclosure">▾</span>)}
+      style={{ transform: `translateY(${index * rowHeight}px)`, ...(row.color ? { "--timeline-track-color": row.color } : {}) } as CSSProperties} {...(actions || onRename ? {} : targetProps)}>
+      <span className="timeline-editor__row-color" />
+      <span aria-hidden="true" style={{ flex: `0 0 calc(var(--timeline-row-indent, 16px) * ${Math.max(0, row.depth)})` }} />
+      {row.kind === "group" && (onToggle ? <TimelineTooltip><button type="button" className="timeline-editor__row-disclosure" title={row.expanded === false ? labels.expandGroup : labels.collapseGroup} aria-label={row.expanded === false ? labels.expandRow(row.label) : labels.collapseRow(row.label)} aria-expanded={row.expanded !== false} onClick={event => { event.stopPropagation(); onToggle(row.id); }}>{row.expanded === false ? collapsedIcon ?? "▸" : expandedIcon ?? "▾"}</button></TimelineTooltip> : <span className="timeline-editor__row-disclosure">{expandedIcon ?? "▾"}</span>)}
       {icon && <span className="timeline-editor__row-icon">{icon}</span>}
       <RowLabel row={row} labels={labels} targetProps={actions || onRename ? targetProps : {}} onRename={onRename} style={{ paddingLeft: 0 }} />
       {actions && <span className="timeline-editor__row-actions" onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>{actions}</span>}

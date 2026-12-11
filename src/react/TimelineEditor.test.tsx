@@ -1019,3 +1019,111 @@ describe("host-controlled row and key selection", () => {
     expect(onSelectClip).toHaveBeenCalledWith(null);
   });
 });
+
+describe("item appearance", () => {
+  const items = () => [
+    { kind: "clip" as const, id: timelineId<"clip">("tinted"), rowId, label: "Tinted", color: "#ff0000", range: { start: 0, end: 2 } },
+    { kind: "clip" as const, id: timelineId<"clip">("clear"), rowId, label: "Clear", color: "transparent", range: { start: 3, end: 4 } },
+    { kind: "marker" as const, id: timelineId<"marker">("marker"), rowId, label: "Marker", color: "#00ff00", time: 5 },
+    { kind: "cue" as const, id: timelineId<"cue">("cue"), rowId, label: "Cue", color: "#0000ff", time: 6 },
+  ];
+
+  function paint(itemAppearance?: "colored" | "neutral") {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+    const context = HTMLCanvasElement.prototype.getContext.call(document.createElement("canvas"), "2d") as CanvasRenderingContext2D;
+    let fillStyle = "";
+    const fills: string[] = [];
+    const rects: string[] = [];
+    Object.defineProperty(context, "fillStyle", { configurable: true, get: () => fillStyle, set: (value: string) => { fillStyle = value; } });
+    vi.mocked(context.fill).mockImplementation(() => { fills.push(fillStyle); });
+    vi.mocked(context.fillRect).mockImplementation(() => { rects.push(fillStyle); });
+    const style = document.createElement("style");
+    style.textContent = ".timeline-editor { --timeline-clip-bg: #c1b0b0; --timeline-marker: #3a4e00; }";
+    document.head.append(style);
+    try {
+      const data = source();
+      data.getItems = items;
+      render(<TimelineEditor dataSource={data} itemAppearance={itemAppearance} initialViewState={{ pixelsPerSecond: 100 }} />);
+      return { fills, rects };
+    } finally {
+      style.remove();
+      width.mockRestore();
+      height.mockRestore();
+    }
+  }
+
+  it("fills clips and markers with item.color by default", () => {
+    const { fills, rects } = paint();
+    expect(fills).toEqual(expect.arrayContaining(["#ff0000", "transparent", "#00ff00", "#0000ff"]));
+    expect(fills).not.toContain("#c1b0b0");
+    expect(fills).not.toContain("#3a4e00");
+    expect(rects).toContain("#00ff00"); // marker stem
+    expect(document.querySelector(".timeline-editor--neutral-items")).toBeNull();
+  });
+
+  it("paints neutral clips with --timeline-clip-bg and keeps item.color only as a top strip", () => {
+    const { fills, rects } = paint("neutral");
+    expect(fills.filter(color => color === "#c1b0b0")).toHaveLength(2);
+    expect(fills).not.toContain("#ff0000");
+    expect(fills).not.toContain("#00ff00");
+    expect(fills).not.toContain("#0000ff");
+    // One strip for the tinted clip, none for the transparent one; the marker stem uses the neutral token.
+    expect(rects.filter(color => color === "#ff0000")).toHaveLength(1);
+    expect(rects).not.toContain("transparent");
+    expect(fills.filter(color => color === "#3a4e00")).toHaveLength(2);
+    expect(rects).toContain("#3a4e00");
+    expect(document.querySelector(".timeline-editor--neutral-items")).toBeTruthy();
+  });
+
+  it("leaves event cue color to CSS in neutral mode", () => {
+    const data = source();
+    data.getItems = () => [{ kind: "event-cue", id: timelineId<"cue">("event"), rowId, label: "Event", color: "#123456", time: 1, eventType: "host" }];
+    const eventEditing = { selectedId: null, canEdit: () => true, onSelect: vi.fn(), onMove: vi.fn() };
+    const view = render(<TimelineEditor dataSource={data} eventEditing={eventEditing} />);
+    expect(screen.getByRole("button", { name: "Event Event" }).style.color).toBe("rgb(18, 52, 86)");
+    view.rerender(<TimelineEditor dataSource={data} eventEditing={eventEditing} itemAppearance="neutral" />);
+    expect(screen.getByRole("button", { name: "Event Event" }).style.color).toBe("");
+  });
+});
+
+describe("row element hooks", () => {
+  function rowSource(rows: import("../core/contracts").TimelineRow[]): TimelineDataSource {
+    return { ...source(), getRowCount: () => rows.length, getRows: () => rows, getPlaybackTarget: () => null };
+  }
+
+  it("exposes the track color, row id, muted state and indent as CSS hooks", () => {
+    const groupId = timelineId<"row">("group");
+    const trackId = timelineId<"row">("track");
+    render(<TimelineEditor dataSource={rowSource([
+      { id: groupId, label: "Group", kind: "group", depth: 0, expanded: true },
+      { id: trackId, label: "Track", kind: "track", depth: 2, color: "#a1b2c3", muted: true },
+    ])} />);
+    const group = document.querySelector<HTMLElement>(`.timeline-editor__row[data-row-id="${groupId}"]`)!;
+    const track = document.querySelector<HTMLElement>(`.timeline-editor__row[data-row-id="${trackId}"]`)!;
+    expect(track.style.getPropertyValue("--timeline-track-color")).toBe("#a1b2c3");
+    expect(group.style.getPropertyValue("--timeline-track-color")).toBe("");
+    expect(track.querySelector<HTMLElement>(".timeline-editor__row-color")!.getAttribute("style")).toBeNull();
+    expect(track.classList.contains("is-muted")).toBe(true);
+    expect(group.classList.contains("is-muted")).toBe(false);
+    const indent = (row: HTMLElement) => row.querySelector<HTMLElement>(".timeline-editor__row-color + span")!.style.flex;
+    expect(indent(track)).toBe("0 0 calc(var(--timeline-row-indent, 16px) * 2)");
+    expect(indent(group)).toBe("0 0 calc(var(--timeline-row-indent, 16px) * 0)");
+  });
+
+  it("renders host disclosure icons in place of the built-in glyphs", () => {
+    const groupId = timelineId<"row">("group");
+    const rows = (expanded: boolean) => rowSource([{ id: groupId, label: "Group", kind: "group", depth: 0, expanded }]);
+    const slots = { expandedIcon: <i data-testid="expanded" />, collapsedIcon: <i data-testid="collapsed" /> };
+    const view = render(<TimelineEditor dataSource={rows(true)} onToggleRow={vi.fn()} slots={slots} />);
+    const disclosure = () => document.querySelector(".timeline-editor__row-disclosure")!;
+    expect(disclosure().querySelector("[data-testid=expanded]")).toBeTruthy();
+    expect(disclosure().textContent).toBe("");
+    view.rerender(<TimelineEditor dataSource={rows(false)} onToggleRow={vi.fn()} slots={slots} />);
+    expect(disclosure().querySelector("[data-testid=collapsed]")).toBeTruthy();
+    view.rerender(<TimelineEditor dataSource={rows(false)} onToggleRow={vi.fn()} />);
+    expect(disclosure().textContent).toBe("▸");
+    view.rerender(<TimelineEditor dataSource={rows(true)} slots={slots} />);
+    expect(disclosure().querySelector("[data-testid=expanded]")).toBeTruthy();
+  });
+});

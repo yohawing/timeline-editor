@@ -69,3 +69,25 @@ it.each([false, true])("moves before the view only when opted in: %s", (allowMov
   }
   unmount();
 });
+
+it("moves the clip color to a custom property in neutral mode", () => {
+  const source = createFixtureTimelineDataSource();
+  const row = source.getRows({ start: 0, count: 1 })[0];
+  const editing: TimelineEditing = { selectedClipId: null, canEditClip: () => true, canDropFiles: () => true,
+    onSelectClip: vi.fn(), onMoveClip: vi.fn(), onDropFiles: vi.fn(), onDelete: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() };
+  const clip = { kind: "clip" as const, id: "tinted" as import("../core/contracts").ClipId, rowId: row.id, label: "tinted", color: "#ff0000", range: { start: 0, end: 1 } };
+  const options = { editing, labels: DEFAULT_TIMELINE_EDITOR_LABELS, dataSource: source, viewport: { current: document.createElement("div") }, scale: 100,
+    rowHeight: 26, range: { start: 0, end: 4 }, fps: 24, snap: true, scrollLeft: 0, width: 400 };
+  const colored = renderHook(() => useClipEditing(options));
+  const coloredView = render(colored.result.current.renderClip(clip, 0));
+  const coloredClip = coloredView.container.querySelector<HTMLElement>(".timeline-editor__editable-clip")!;
+  expect(coloredClip.style.backgroundColor).toBe("rgb(255, 0, 0)");
+  expect(coloredClip.style.getPropertyValue("--timeline-clip-color")).toBe("");
+  cleanup();
+  const neutral = renderHook(() => useClipEditing({ ...options, neutral: true }));
+  const neutralView = render(neutral.result.current.renderClip(clip, 0));
+  const neutralClip = neutralView.container.querySelector<HTMLElement>(".timeline-editor__editable-clip")!;
+  expect(neutralClip.style.backgroundColor).toBe("");
+  expect(neutralClip.style.getPropertyValue("--timeline-clip-color")).toBe("#ff0000");
+  cleanup();
+});

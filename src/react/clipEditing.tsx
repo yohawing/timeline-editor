@@ -1,5 +1,5 @@
 import { TimelineTooltip } from "./TimelineTooltip";
-import { useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { ClipId, RowId, TimeRange, TimelineClip, TimelineDataSource } from "../core/contracts";
 import type { TimelineEditorLabels } from "./TimelineEditor";
 
@@ -23,8 +23,10 @@ export interface TimelineEditing {
   onRedo(): void;
 }
 
-export function useClipEditing({ editing, labels, dataSource, viewport, scale, rowHeight, range, fps, displayMode = "frames", snap, scrollLeft, width }: {
+export function useClipEditing({ editing, neutral = false, labels, dataSource, viewport, scale, rowHeight, range, fps, displayMode = "frames", snap, scrollLeft, width }: {
   editing?: TimelineEditing; dataSource: TimelineDataSource;
+  /** Neutral clips take their fill from CSS; `clip.color` becomes `--timeline-clip-color`. */
+  neutral?: boolean;
   labels: Pick<TimelineEditorLabels, "clip" | "clipDisabled" | "trimClipStart" | "trimClipEnd" | "audioWaveform">;
   viewport: RefObject<HTMLDivElement | null>; scale: number; rowHeight: number;
   range: TimeRange; fps: number; displayMode?: "frames" | "seconds"; snap: boolean; scrollLeft: number; width: number;
@@ -134,7 +136,7 @@ export function useClipEditing({ editing, labels, dataSource, viewport, scale, r
       data-clip-id={clip.id} data-start={start} data-end={start + duration} data-row-id={moving?.rowId ?? clip.rowId}
       className={`timeline-editor__editable-clip${clip.disabled ? " is-disabled" : ""}${editing.selectedClipId === clip.id ? " is-selected" : ""}`}
       title={`${clip.label}${clip.disabled ? ` (${labels.clipDisabled})` : ""} · ${formatTime(start)} — ${formatTime(start + duration)}`}
-      style={{ left, top: index * rowHeight + 2, width: visibleWidth, height: rowHeight - 4, backgroundColor: clip.color }}
+      style={{ left, top: index * rowHeight + 2, width: visibleWidth, height: rowHeight - 4, ...(neutral ? clip.color ? { "--timeline-clip-color": clip.color } : {} : { backgroundColor: clip.color }) } as CSSProperties}
       onDoubleClick={event => { event.stopPropagation(); editing.onSelectClip(clip.id); editing.onOpenClipProperties?.(clip.id); }}
       onKeyDown={(event) => { if (event.key === "Enter") { editing.onSelectClip(clip.id); event.preventDefault(); } }}
       onPointerDown={(event) => {
