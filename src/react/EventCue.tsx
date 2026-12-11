@@ -13,8 +13,8 @@ export interface TimelineEventEditing {
   onDelete?(id: TimelineEventCue["id"]): void;
 }
 
-export function EventCue({ cue, labels, editing, rowIndex, rowHeight, scale, range, fps, snap, displayMode }: {
-  cue: TimelineEventCue; labels: Pick<TimelineEditorLabels, "event" | "eventPropertiesHint">; editing: TimelineEventEditing; rowIndex: number; rowHeight: number;
+export function EventCue({ cue, neutral = false, labels, editing, rowIndex, rowHeight, scale, range, fps, snap, displayMode }: {
+  cue: TimelineEventCue; neutral?: boolean; labels: Pick<TimelineEditorLabels, "event" | "eventPropertiesHint">; editing: TimelineEventEditing; rowIndex: number; rowHeight: number;
   scale: number; range: TimeRange; fps: number; snap: boolean; displayMode: "frames" | "seconds";
 }) {
   const [preview, setPreview] = useState<number | null>(null);
@@ -34,7 +34,7 @@ export function EventCue({ cue, labels, editing, rowIndex, rowHeight, scale, ran
   return <TimelineTooltip><button type="button" className={`timeline-editor__event-cue${editing.selectedId === cue.id ? " is-selected" : ""}${cue.disabled ? " is-disabled" : ""}`}
     aria-label={labels.event(cue.label)} aria-pressed={editing.selectedId === cue.id} data-time={time}
     title={`${cue.label} · ${formatted}${editing.onOpenProperties ? ` · ${labels.eventPropertiesHint}` : ""}`}
-    style={{ left: hitLeft, top: rowIndex * rowHeight, height: rowHeight, color: cue.color }}
+    style={{ left: hitLeft, top: rowIndex * rowHeight, height: rowHeight, color: neutral ? undefined : cue.color }}
     onPointerDown={event => {
       if (event.button !== 0) return;
       event.stopPropagation(); event.currentTarget.focus(); editing.onSelect(cue.id);

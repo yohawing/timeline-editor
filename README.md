@@ -366,6 +366,28 @@ transport icons; the buttons keep their `labels` names. The Play/Pause button
 carries `timeline-editor__button--play-toggle`, plus `is-playing` while playing,
 so a host can style it apart from the other transport buttons.
 
+### Item appearance and row hooks
+
+`itemAppearance?: "colored" | "neutral"` chooses how item colors are painted.
+`"colored"` (the default) is unchanged: clips are filled with `item.color` and
+markers, cues and event cues are drawn in `item.color`. `"neutral"` paints every
+clip body with `--timeline-clip-bg` and a `--timeline-clip-border` stroke, keeps
+`item.color` (unless it is transparent) only as a 2px strip along the clip's top
+edge, and draws markers, cues and event cues with `--timeline-marker` (defaults
+to `--timeline-cue-label`). Selection outlines are the same in both modes. In
+neutral mode the root carries `timeline-editor--neutral-items`, and editable DOM
+clips expose their color as `--timeline-clip-color` instead of an inline
+background, so a host can restyle the strip in CSS.
+
+Rows carry `data-row-id`, an `is-muted` class when `row.muted` is set, and the
+row color as `--timeline-track-color` on the row element. The built-in
+`.timeline-editor__row-color` bar paints that variable, so a host can move or
+resize the color strip with CSS alone. The per-depth indent is
+`--timeline-row-indent` (default `16px`).
+
+`slots.expandedIcon` and `slots.collapsedIcon` replace the built-in `▾` / `▸`
+group disclosure glyphs; the button keeps its `labels` names.
+
 Hosts can set `allowViewOutsideRange={false}` to bound time-axis zoom and pan to `dataSource.getRange()`, while keeping loop In/Out independently editable. The default remains unrestricted browsing.
 
 ### Timeline settings and numeric navigation

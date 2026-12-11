@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 
-const tokens = ["row-divider", "row-group", "row-even", "row-odd", "grid-major", "grid-frame", "grid-minor", "selection", "clip-border", "clip-text", "clip-loop-line", "cue-label", "key", "key-selected", "key-border", "key-column", "waveform", "clip-text-dark"] as const;
+const tokens = ["row-divider", "row-group", "row-even", "row-odd", "grid-major", "grid-frame", "grid-minor", "selection", "clip-bg", "clip-border", "clip-text", "clip-loop-line", "cue-label", "key", "key-selected", "key-border", "key-column", "waveform", "clip-text-dark", "marker"] as const;
 /** `font` is the Canvas label font family from `--timeline-font`, shared with the DOM. */
 export type CanvasColors = Record<typeof tokens[number], string> & { font: string };
 const DEFAULT_CANVAS_FONT = "Inter, Segoe UI, sans-serif";
