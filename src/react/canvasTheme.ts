@@ -1,8 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 
 const tokens = ["row-divider", "row-group", "row-even", "row-odd", "grid-major", "grid-frame", "grid-minor", "selection", "clip-bg", "clip-border", "clip-text", "clip-loop-line", "cue-label", "key", "key-selected", "key-border", "key-column", "waveform", "clip-text-dark", "marker"] as const;
-/** `font` is the Canvas label font family from `--timeline-font`, shared with the DOM. */
-export type CanvasColors = Record<typeof tokens[number], string> & { font: string };
+/** `font` and `clipFontSize` (px) come from `--timeline-font` and `--timeline-clip-font-size`, shared with the DOM. */
+export type CanvasColors = Record<typeof tokens[number], string> & { font: string; clipFontSize: number };
 const DEFAULT_CANVAS_FONT = "Inter, Segoe UI, sans-serif";
 
 /** CSS owns the palette. Observe theme inputs, not animated Canvas/clip descendants. */
@@ -17,9 +17,12 @@ export function useCanvasTheme(root: RefObject<HTMLElement | null>): CanvasColor
       const legacyNames: Partial<Record<typeof tokens[number], string>> = { "row-group": "group", "cue-label": "label", "key-column": "column" };
       const next = Object.fromEntries(tokens.map(token => [token,
         style.getPropertyValue(`--timeline-canvas-${legacyNames[token] ?? token}`).trim() ||
-        style.getPropertyValue(`--timeline-${token}`).trim() || style.color])) as CanvasColors;
+        style.getPropertyValue(`--timeline-${token}`).trim() || style.color])) as unknown as CanvasColors;
       next.font = style.getPropertyValue("--timeline-font").trim() || DEFAULT_CANVAS_FONT;
-      setColors(previous => previous && previous.font === next.font && tokens.every(token => previous[token] === next[token]) ? previous : next);
+      // Registered as a <length>, so the computed value is already in px.
+      const clipFontSize = parseFloat(style.getPropertyValue("--timeline-clip-font-size"));
+      next.clipFontSize = clipFontSize > 0 ? clipFontSize : 10;
+      setColors(previous => previous && previous.font === next.font && previous.clipFontSize === next.clipFontSize && tokens.every(token => previous[token] === next[token]) ? previous : next);
     };
     let frame: number | null = null;
     const schedule = () => { if (frame === null) frame = view.requestAnimationFrame(() => { frame = null; read(); }); };

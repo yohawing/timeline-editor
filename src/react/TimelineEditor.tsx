@@ -5,6 +5,7 @@ export type { TimelineKeyboardPreset } from "./keyboardPresets";
 import {
   useCallback,
   useId,
+  useImperativeHandle,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -16,6 +17,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   clampTimelineLoopRange,
@@ -48,6 +50,7 @@ import {
   clampRowZoom,
   fitPixelsPerSecond,
   panViewByFraction,
+  scrollLeftToReveal,
   timelineGridSteps,
   viewRangeFromThumb,
   viewRangeThumb,
@@ -63,21 +66,30 @@ import type {
   TimelinePlaybackSnapshot,
 } from "../core/playback";
 import {
-  projectTimelinePlaybackTime,
   resolveTimelinePlaybackTarget,
+  settleTimelinePlayheadTime,
   timelinePlaybackTargetEquals,
   type TimelinePlaybackTarget,
 } from "../core/playback";
 import "../styles/timeline.css";
 import { PlaybackRangeHandles } from "./PlaybackRangeHandles";
+import { usePlaybackJumps } from "./usePlaybackJumps";
 import { usePointerNavigation } from "./usePointerNavigation";
 import { RowLabel } from "./RowLabel";
 import { TrackDivider } from "./TrackDivider";
 import { useCanvasTheme, type CanvasColors } from "./canvasTheme";
 import { EventCue, type TimelineEventEditing } from "./EventCue";
 export type { TimelineEventEditing } from "./EventCue";
-import { useClipEditing, type TimelineEditing } from "./clipEditing";
+import { TIMELINE_GRID_CELL, visibleTimelineGridLines, type TimelineGridLine } from "../core/gridLines";
+import { timelineClipBand, timelineClipLane, timelineLaneFontSize } from "../core/lanes";
+import { canMoveEditableClip, useClipEditing, type TimelineEditing } from "./clipEditing";
 export type { TimelineEditing } from "./clipEditing";
+import { useEditSession } from "./editSession";
+import { itemKey, useItemSelection, type TimelineItemSelection } from "./useItemSelection";
+export type { TimelineItemRef, TimelineItemSelection } from "./useItemSelection";
+import { useEditorShortcuts, type TimelineShortcut } from "./useEditorShortcuts";
+export type { TimelineShortcut } from "./useEditorShortcuts";
+export type { TimelineGridLine } from "../core/gridLines";
 import {
   NavigateBeforeIcon,
   NavigateNextIcon,
@@ -340,7 +352,20 @@ export interface TimelineHostEditing {
   onCommit: (edit: TimelineItemEdit) => void;
 }
 
+/**
+ * Custom snap target for an item's start (or a resized edge) at `time`.
+ * Return `null` to snap to the nearest frame.
+ */
+export type TimelineSnapTime = (time: number, context: { item: TimelineItem; mode: TimelineEditMode }) => number | null;
+
+/** Imperative view commands, reached through `handleRef`. */
+export interface TimelineEditorHandle {
+  /** Scroll horizontally to `time` if it is outside the view; zoom and vertical scroll are kept. */
+  revealTime(time: number): void;
+}
+
 export interface TimelineEditorProps {
+  handleRef?: Ref<TimelineEditorHandle>;
   /** Opt in to document-wide transport/view shortcuts. Editing shortcuts remain local.
    * Use document scope for a single-editor application; default is editor scope.
    */
@@ -379,6 +404,16 @@ export interface TimelineEditorProps {
   dataSource: TimelineDataSource;
   editing?: TimelineEditing | TimelineHostEditing;
   eventEditing?: TimelineEventEditing;
+  /** Host-owned multi-selection of items, with marquee selection and group editing. */
+  itemSelection?: TimelineItemSelection;
+  /** Used by item drags while Snap is on and Alt is not held. */
+  snapTime?: TimelineSnapTime;
+  /** Proposed values while an item drag changes them, then `null` once it commits or is cancelled. */
+  onEditPreview?: (edits: readonly TimelineItemEdit[] | null) => void;
+  /** Replace the vertical grid lines of the track area. The ruler keeps showing time. */
+  getGridLines?: (range: TimeRange) => readonly TimelineGridLine[];
+  /** Host key bindings. They take precedence over built-in keys and follow `shortcutScope`. */
+  shortcuts?: readonly TimelineShortcut[];
   /** Request insertion beside a row; the host owns hierarchy, order and undo. */
   onReorderRow?: (rowId: TimelineRow["id"], targetRowId: TimelineRow["id"], position: "before" | "after") => void;
   onMoveRow?: (rowId: TimelineRow["id"], parentId: TimelineRow["id"] | null) => void;
@@ -546,6 +581,21 @@ function lightClipText(normalized: string, colors: CanvasColors): string {
   return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2] > .179 ? colors["clip-text-dark"] : colors["clip-text"];
 }
 
+/** Canvas counterpart of `text-overflow: ellipsis`. */
+function ellipsizeCanvasText(context: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (maxWidth <= 0) return "";
+  if (context.measureText(text).width <= maxWidth) return text;
+  const characters = Array.from(text);
+  let low = 0;
+  let high = characters.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (context.measureText(`${characters.slice(0, middle).join("")}…`).width <= maxWidth) low = middle;
+    else high = middle - 1;
+  }
+  return low > 0 ? `${characters.slice(0, low).join("")}…` : "";
+}
+
 function drawItem(
   context: CanvasRenderingContext2D,
   item: TimelineItem,
@@ -556,6 +606,7 @@ function drawItem(
   colors: CanvasColors,
   light = false,
   neutral = false,
+  cueLabels = false,
 ): void {
   const rowY = rowIndex * rowHeight;
   // Every pixel constant below was drawn for the 26px design row; scale them
@@ -567,7 +618,9 @@ function drawItem(
     const opacity = item.disabled ? 0.4 : 1;
     const x = timeToX(item.range.start);
     const width = Math.max(3, timeToX(item.range.end) - x);
-    roundedRect(context, x + 1, rowY + 4 * s, width - 2, 18 * s, 3 * s);
+    const { top, height } = timelineClipBand(item, rowY + 4 * s, 18 * s);
+    const middle = top + height / 2;
+    roundedRect(context, x + 1, top, width - 2, height, 3 * s);
     context.globalAlpha = (neutral ? 1 : 0.82) * opacity;
     context.fillStyle = neutral ? colors["clip-bg"] : item.color;
     const clipText = light ? lightClipText(context.fillStyle, colors) : colors["clip-text"];
@@ -579,7 +632,7 @@ function drawItem(
       if (!isTransparentFill(context.fillStyle)) {
         context.save();
         context.clip();
-        context.fillRect(x + 1, rowY + 4 * s, width - 2, 2 * s);
+        context.fillRect(x + 1, top, width - 2, 2 * s);
         context.restore();
       }
     }
@@ -588,7 +641,7 @@ function drawItem(
     context.stroke();
     context.save();
     context.beginPath();
-    context.rect(x + 7 * s, rowY + 4 * s, Math.max(0, width - 14 * s), 18 * s);
+    context.rect(x + 7 * s, top, Math.max(0, width - 14 * s), height);
     context.clip();
     const waveform = item.waveform;
     const peaks = waveform && "peaks" in waveform ? waveform.peaks : waveform;
@@ -608,16 +661,17 @@ function drawItem(
           const index = item.loop ? ((bin % peaks.length) + peaks.length) % peaks.length : bin;
           if (index >= 0 && index < peaks.length) peak = Math.max(peak, peaks[index]);
         }
-        const amplitude = Math.min(1, peak) * 8 * s;
-        context.moveTo(px, rowY + 13 * s - amplitude);
-        context.lineTo(px, rowY + 13 * s + amplitude);
+        const amplitude = Math.min(1, peak) * height * 8 / 18;
+        context.moveTo(px, middle - amplitude);
+        context.lineTo(px, middle + amplitude);
       }
       context.stroke();
     }
     context.fillStyle = clipText;
-    context.font = `500 ${10 * s}px ${colors.font}`;
+    const fontSize = Math.max(Math.min(10, colors.clipFontSize), colors.clipFontSize * s);
+    context.font = `500 ${timelineClipLane(item).count > 1 ? Math.min(fontSize, timelineLaneFontSize(height)) : fontSize}px ${colors.font}`;
     context.textBaseline = "middle";
-    context.fillText(item.label, x + 8 * s, rowY + 13 * s);
+    context.fillText(ellipsizeCanvasText(context, item.label, width - 16 * s), x + 8 * s, middle);
     context.restore();
     const period = item.sourceDuration ?? (item.range.end - item.range.start);
     if (item.loop && period > 0 && timeToX(period) - timeToX(0) >= 6) {
@@ -629,7 +683,7 @@ function drawItem(
         const time = item.range.start + cycle * period - offset;
         if (time <= item.range.start || time >= item.range.end) continue;
         const boundary = timeToX(time);
-        context.beginPath(); context.moveTo(boundary, rowY + 4 * s); context.lineTo(boundary, rowY + 22 * s); context.stroke();
+        context.beginPath(); context.moveTo(boundary, top); context.lineTo(boundary, top + height); context.stroke();
       }
     }
     context.restore();
@@ -649,11 +703,12 @@ function drawItem(
     context.closePath();
     context.fill();
   } else if (item.kind === "event-cue") {
+    const middle = rowY + 13 * s + (cueLabels ? EVENT_LABEL_OFFSET : 0);
     context.beginPath();
-    context.moveTo(x, rowY + 13 * s - 4);
-    context.lineTo(x + 4, rowY + 13 * s);
-    context.lineTo(x, rowY + 13 * s + 4);
-    context.lineTo(x - 4, rowY + 13 * s);
+    context.moveTo(x, middle - 4);
+    context.lineTo(x + 4, middle);
+    context.lineTo(x, middle + 4);
+    context.lineTo(x - 4, middle);
     context.closePath();
     context.fill();
   } else {
@@ -667,12 +722,18 @@ function drawItem(
   }
   if (item.selected) { context.strokeStyle = colors.selection; context.stroke(); }
   context.fillStyle = colors["cue-label"];
-  context.font = `500 ${9 * s}px ${colors.font}`;
+  context.font = `500 ${Math.max(10, 9 * s)}px ${colors.font}`;
   context.textBaseline = "middle";
   if (item.kind !== "event-cue") context.fillText(item.label, x + 9 * s, rowY + 13 * s);
+  else if (cueLabels) {
+    context.textAlign = "center";
+    context.fillText(item.label, x, rowY + 13 * s - 6);
+  }
   context.restore();
 }
 
+/** Event cues with a label above them sit this much lower, as in CSS. */
+const EVENT_LABEL_OFFSET = 6;
 const KEY_CENTER_Y = 19;
 /** Extra pointer reach around a key glyph, in CSS pixels. */
 const KEY_HIT_SLOP = 4;
@@ -755,6 +816,7 @@ function dispatchSafely(
 }
 
 export function TimelineEditor({
+  handleRef,
   dataSource,
   shortcutScope = "editor",
   editing: editingOptions,
@@ -768,6 +830,11 @@ export function TimelineEditor({
   theme = "dark",
   itemAppearance = "colored",
   eventEditing,
+  itemSelection,
+  snapTime,
+  onEditPreview,
+  getGridLines,
+  shortcuts,
   onRenameRow,
   onChangePlaybackRange,
   onMoveRow,
@@ -808,6 +875,7 @@ export function TimelineEditor({
   };
   const editDrag = useRef<{ pointer: number; x: number; item: TimelineItem; mode: TimelineEditMode; revision: number; source: TimelineDataSource; preview?: TimelineItemEdit } | null>(null);
   const [editPreview, setEditPreview] = useState<TimelineItemEdit | null>(null);
+  const editSession = useEditSession(onEditPreview);
   const fps = normalizeFrameRate(frameRate);
   const revision = useSyncExternalStore(
     useCallback((listener) => dataSource.subscribe(listener), [dataSource]),
@@ -1051,7 +1119,14 @@ export function TimelineEditor({
     () => playbackController && playbackSnapshot.available ? latestPlaybackSnapshot().time : localTime,
     [latestPlaybackSnapshot, localTime, playbackController, playbackSnapshot.available],
   );
-  const time = readTime();
+  // Last drawn playhead, so a re-render or a late clock sample does not pull it back.
+  const drawnPlayheadRef = useRef<{ controller: TimelinePlaybackController | undefined; time: number } | null>(null);
+  const readPlayheadTime = useCallback(() => {
+    if (!playbackController || !playbackSnapshot.available) return localTime;
+    const drawn = drawnPlayheadRef.current;
+    return settleTimelinePlayheadTime(drawn?.controller === playbackController ? drawn.time : null, latestPlaybackSnapshot());
+  }, [latestPlaybackSnapshot, localTime, playbackController, playbackSnapshot.available]);
+  const time = readPlayheadTime();
   const canTransport = Boolean(playbackController && playbackSnapshot.available);
   const rowCountValue = dataSource.getRowCount();
   const rowCount = Number.isFinite(rowCountValue) ? Math.max(0, Math.floor(rowCountValue)) : 0;
@@ -1076,8 +1151,9 @@ export function TimelineEditor({
     }
     return targets;
   }, [dataSource, revision, rows]);
-  const clipEditing = useClipEditing({ editing, neutral: itemAppearance === "neutral", labels, dataSource, viewport: timelineViewportRef, scale: pixelsPerSecond, rowHeight, range, fps, displayMode, snap, scrollLeft: scroll.left, width: viewport.width });
-  const editableClips = editing ? dataSource.getItems(visibleQuery).filter(item => item.kind === "clip" && editing.canEditClip(item)) : [];
+  const clipEditing = useClipEditing({ editing, neutral: itemAppearance === "neutral", labels, dataSource, viewport: timelineViewportRef, scale: pixelsPerSecond, rowHeight, range, fps, displayMode, snap, scrollLeft: scroll.left, width: viewport.width,
+    snapTime, session: editSession, isSelected: (clip, fallback) => selection.isSelected(clip, fallback) });
+  const visibleItems = useMemo(() => dataSource.getItems(visibleQuery), [dataSource, revision, visibleQuery]);
   const commandTarget = resolveTimelinePlaybackTarget(selectedTarget, playbackSnapshot);
   useEffect(() => {
     if (!canTransport || !playbackSnapshot.looping) { loopPointerIdRef.current = null; setLoopDragPreview(null); }
@@ -1095,10 +1171,11 @@ export function TimelineEditor({
   const updatePlayhead = useCallback((nextTime: number) => {
     const x = (nextTime - range.start) * pixelsPerSecond - scroll.left;
     if (playheadRef.current) playheadRef.current.style.transform = `translate3d(${x}px,0,0)`;
+    drawnPlayheadRef.current = { controller: playbackController, time: nextTime };
     updateReadout(nextTime);
-  }, [pixelsPerSecond, range.start, scroll.left, updateReadout]);
+  }, [pixelsPerSecond, playbackController, range.start, scroll.left, updateReadout]);
 
-  useEffect(() => updatePlayhead(time), [time, updatePlayhead]);
+  useEffect(() => updatePlayhead(readPlayheadTime()), [time, readPlayheadTime, updatePlayhead]);
 
   const seekFromClientX = useCallback((clientX: number, bypass = false) => {
     const element = timelineViewportRef.current;
@@ -1125,14 +1202,65 @@ export function TimelineEditor({
     if (!element) return;
     const box = element.getBoundingClientRect();
     const x = clientX - box.left + element.scrollLeft;
-    const rowIndex = Math.floor((clientY - box.top + element.scrollTop) / rowHeight);
+    const y = (clientY - box.top + element.scrollTop) / rowHeight;
+    const rowIndex = Math.floor(y);
     const row = dataSource.getRows({ start: rowIndex, count: 1 })[0];
     const hitTime = range.start + x / pixelsPerSecond;
     const items = row && !row.locked ? dataSource.getItems({ rowIds: [row.id], range: { start: hitTime - 8 / pixelsPerSecond, end: hitTime + 8 / pixelsPerSecond } }) : [];
     return [...items].reverse().find(item => item.kind === "clip"
-      ? hitTime >= item.range.start && hitTime <= item.range.end
+      ? hitTime >= item.range.start && hitTime <= item.range.end &&
+        Math.floor((y - rowIndex) * timelineClipLane(item).count) === timelineClipLane(item).index
       : Math.abs(item.time - hitTime) * pixelsPerSecond <= 8);
   }, [dataSource, range.start, pixelsPerSecond, rowHeight]);
+
+  const snapFor = (item: TimelineItem, mode: TimelineEditMode, bypass: boolean) =>
+    snap && !bypass && (snapTime ? (value: number) => snapTime(value, { item, mode }) : true);
+  const canMoveItem = (item: TimelineItem) => item.kind === "clip" ? !editing || canMoveEditableClip(editing, item)
+    : item.kind === "event-cue" ? !eventEditing || eventEditing.canEdit(item) : true;
+  const isCanvasClipEdge = (item: TimelineItem | undefined, clientX: number) => {
+    const element = timelineViewportRef.current;
+    if (!itemEditing || item?.kind !== "clip" || !element) return false;
+    const x = clientX - element.getBoundingClientRect().left + element.scrollLeft;
+    return [item.range.start, item.range.end].some(time => Math.abs((time - range.start) * pixelsPerSecond - x) < 6);
+  };
+  const selection = useItemSelection({
+    selection: itemSelection, dataSource, revision, viewport: timelineViewportRef, range, scale: pixelsPerSecond, rowHeight,
+    scrollLeft: scroll.left, scrollTop: scroll.top, fps, session: editSession, canMove: canMoveItem,
+    snap: (item, bypass) => snapFor(item, "move", bypass),
+    hitTest: event => {
+      const target = event.target as HTMLElement;
+      const { clipId, cueId } = target.closest<HTMLElement>("[data-clip-id], [data-cue-id]")?.dataset ?? {};
+      if (clipId === undefined && cueId === undefined) {
+        const item = hitItem(event.clientX, event.clientY);
+        return { item, edge: isCanvasClipEdge(item, event.clientX) };
+      }
+      return {
+        item: visibleItems.find(item => clipId !== undefined ? item.kind === "clip" && item.id === clipId : item.kind === "event-cue" && item.id === cueId),
+        edge: Boolean(target.closest("[data-trim-edge]")),
+      };
+    },
+    clickAt: event => {
+      if (!onSelectKey || (event.target as HTMLElement).closest("[data-clip-id], [data-cue-id]")) return undefined;
+      const key = hitKey(event.clientX, event.clientY);
+      return key && (() => onSelectKey(key, { additive: true }));
+    },
+    moveBounds: items => editing?.allowMoveBeforeRange && items.every(item => item.kind === "clip") ? { start: -Infinity, end: range.end } : range,
+    selectItem: item => {
+      if (item.kind === "clip" && editing?.canEditClip(item)) editing.onSelectClip(item.id);
+      else if (item.kind === "event-cue" && eventEditing?.canEdit(item)) eventEditing.onSelect(item.id);
+      else itemEditing?.onSelect?.(item);
+    },
+    hasOwnCommands: (item, target) => item.kind === "clip" ? Boolean(editing) && editing!.selectedClipId === item.id
+      : target.closest<HTMLElement>("[data-cue-id]")?.dataset.cueId === item.id,
+  });
+  // Items at their proposed position while a group moves.
+  const displayItems = useMemo(() => {
+    if (!selection.moving) return visibleItems;
+    const moving = new Set(selection.moving.map(edit => itemKey(edit.item)));
+    const shown = new Set<string>(rowIds);
+    return [...visibleItems.filter(item => !moving.has(itemKey(item))), ...selection.moving.map(edit => edit.next).filter(item => shown.has(item.rowId))];
+  }, [visibleItems, selection.moving, rowIds]);
+  const editableClips = editing ? displayItems.filter(item => item.kind === "clip" && editing.canEditClip(item)) : [];
 
   /** Nearest key whose glyph, plus `KEY_HIT_SLOP`, contains the pointer. */
   const hitKey = (clientX: number, clientY: number): TimelineKey | undefined => {
@@ -1184,6 +1312,7 @@ export function TimelineEditor({
         setEditPreview(null);
         editDrag.current = { pointer: event.pointerId, x: event.clientX, item, mode, revision, source: dataSource };
         element.setPointerCapture(event.pointerId);
+        editSession.begin(element);
         element.focus();
         itemEditing.onSelect?.(item);
         itemEditing.onStart?.();
@@ -1208,8 +1337,9 @@ export function TimelineEditor({
     const drag = editDrag.current;
     if (drag && drag.pointer === event.pointerId) {
       try {
-        drag.preview = proposeTimelineItemEdit(drag.item, drag.mode, (event.clientX - drag.x) / pixelsPerSecond, range, fps, snap && !event.altKey);
+        drag.preview = proposeTimelineItemEdit(drag.item, drag.mode, (event.clientX - drag.x) / pixelsPerSecond, range, fps, snapFor(drag.item, drag.mode, event.altKey));
         setEditPreview(drag.preview);
+        if (dataSource === drag.source && revision === drag.revision) editSession.report([drag.preview]);
       }
       catch (error) { onDiagnostic?.({ level: "error", source: "timeline", message: "Cannot edit item", error }); }
       return;
@@ -1217,7 +1347,7 @@ export function TimelineEditor({
 
     if (pointerIdRef.current !== event.pointerId) return;
     seekFromClientX(event.clientX, event.altKey);
-  }, [seekFromClientX, pixelsPerSecond, range, fps, snap, onDiagnostic]);
+  }, [seekFromClientX, pixelsPerSecond, range, fps, snap, snapTime, dataSource, revision, editSession, onDiagnostic]);
 
   const finishScrub = useCallback((event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const drag = editDrag.current;
@@ -1227,9 +1357,10 @@ export function TimelineEditor({
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
       if (!cancelled && itemEditing && dataSource === drag.source && revision === drag.revision && Math.abs(event.clientX - drag.x) > 2) {
         // Commit what the user last saw, even if Alt changes before pointerup.
-        try { itemEditing.onCommit(drag.preview ?? proposeTimelineItemEdit(drag.item, drag.mode, (event.clientX - drag.x) / pixelsPerSecond, range, fps, snap && !event.altKey)); }
+        try { itemEditing.onCommit(drag.preview ?? proposeTimelineItemEdit(drag.item, drag.mode, (event.clientX - drag.x) / pixelsPerSecond, range, fps, snapFor(drag.item, drag.mode, event.altKey))); }
         catch (error) { onDiagnostic?.({ level: "error", source: "timeline", message: "Item edit rejected", error }); }
       }
+      editSession.finish();
       return;
     }
 
@@ -1252,19 +1383,22 @@ export function TimelineEditor({
     pointerIdRef.current = null;
     setScrubbing(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-  }, [commandTarget, onDiagnostic, playbackController, playbackSnapshot.available, updatePlayhead, itemEditing, dataSource, revision, pixelsPerSecond, range, fps, snap]);
+  }, [commandTarget, onDiagnostic, playbackController, playbackSnapshot.available, updatePlayhead, itemEditing, dataSource, revision, pixelsPerSecond, range, fps, snap, snapTime, editSession]);
 
   /** Seek transport (skip-to-start/end, frame step) shares scrub's dispatch-or-local-set split. */
   const seekTo = useCallback((nextTime: number) => {
     const clamped = resolveTimelineSeekTime(nextTime, playbackRange, "frame-snap", fps);
+    drawnPlayheadRef.current = null;
     if (playbackController && playbackSnapshot.available) {
       dispatchSafely(playbackController, { type: "seek", time: clamped, target: commandTarget }, onDiagnostic);
+      // Also find a playhead that was already there but scrolled out of view.
+      const latest = latestPlaybackSnapshot();
+      if (!latest.playing && latest.time === clamped) revealPlayheadRef.current(clamped);
     } else if (!playbackController) {
       setLocalTime(clamped);
+      revealPlayheadRef.current(clamped);
     }
-  }, [commandTarget, fps, onDiagnostic, playbackController, playbackSnapshot.available, playbackRange]);
-
-  const currentReadoutTime = () => playbackController && playbackSnapshot.available ? projectTimelinePlaybackTime(latestPlaybackSnapshot()) : time;
+  }, [commandTarget, fps, latestPlaybackSnapshot, onDiagnostic, playbackController, playbackSnapshot.available, playbackRange]);
 
   const stepFrame = useCallback((direction: -1 | 1) => {
     const stepped = resolveTimelineSeekTime(readTime() + direction / fps, playbackRange, "frame-snap", fps);
@@ -1277,6 +1411,7 @@ export function TimelineEditor({
       const pointer = editDrag.current.pointer;
       editDrag.current = null;
       setEditPreview(null);
+      editSession.finish();
       if (timelineViewportRef.current?.hasPointerCapture(pointer)) timelineViewportRef.current?.releasePointerCapture(pointer);
       event.preventDefault();
       return;
@@ -1290,6 +1425,8 @@ export function TimelineEditor({
     if (target.closest(".timeline-editor__inspector, .timeline-editor__sidebar") || isShortcutInput(target)) return;
     const button = target.closest("button, [role=button], summary");
     if (button && !target.closest(".timeline-editor__transport")) return;
+    // The viewport already offered its own keys to the selection.
+    if (!button && !timelineViewportRef.current?.contains(target) && selection.onKeyDown(event)) return;
     if (!button && event.key === "Escape" && onSelectKey) {
       onSelectKey(null, { additive: false });
     }
@@ -1319,6 +1456,10 @@ export function TimelineEditor({
     event.preventDefault();
   };
 
+  const onShortcutKeyDown = useEditorShortcuts({
+    shortcuts, scope: shortcutScope, root: rootRef, isEditing: editSession.isActive,
+    togglePlayback: event => { if (keyboardAction(keyboardPreset, event) === "toggle") onTransportKeyDown(event); },
+  });
   const transportKeyDownRef = useRef(onTransportKeyDown);
   useEffect(() => { transportKeyDownRef.current = onTransportKeyDown; });
   useEffect(() => {
@@ -1429,33 +1570,49 @@ export function TimelineEditor({
     };
   });
 
+  const revealTime = (nextTime: number) => {
+    const element = timelineViewportRef.current;
+    if (!element) return;
+    const currentRange = rangeRef.current;
+    const width = element.clientWidth;
+    const view = pendingViewRef.current ?? { pixelsPerSecond, scrollLeft: element.scrollLeft };
+    const desired = scrollLeftToReveal((nextTime - currentRange.start) * view.pixelsPerSecond, view.scrollLeft, width);
+    if (desired === null) return;
+    const maxLeft = Math.max(0, (Math.max(currentRange.end, playbackRange.end, nextTime) - currentRange.start) * view.pixelsPerSecond - width);
+    const bounded = Math.min(maxLeft, Math.max(nextTime < currentRange.start ? -Infinity : 0, desired));
+    const nextLeft = allowViewOutsideRange ? bounded : clampScrollLeft(bounded, currentRange.end - currentRange.start, view.pixelsPerSecond, width);
+    if (Math.abs(nextLeft - view.scrollLeft) > 0.5) applyView({ pixelsPerSecond: view.pixelsPerSecond, scrollLeft: nextLeft });
+  };
+  /** Follow the playhead unless a pointer gesture is using the current view. */
+  const revealPlayhead = (nextTime: number) => {
+    if (pointerIdRef.current !== null || editDrag.current || editSession.isActive() || loopPointerIdRef.current !== null || rangeDragRef.current || playbackRangePreview ||
+        clipEditing.indicator || timelineViewportRef.current?.parentElement?.classList.contains("is-panning")) return;
+    revealTime(nextTime);
+  };
+  const revealTimeRef = useRef(revealTime);
+  revealTimeRef.current = revealTime;
+  const revealPlayheadRef = useRef(revealPlayhead);
+  revealPlayheadRef.current = revealPlayhead;
+  useImperativeHandle(handleRef, () => ({ revealTime: nextTime => revealTimeRef.current(nextTime) }), []);
+  usePlaybackJumps(playbackController, latestPlaybackSnapshot, nextTime => {
+    // A jump is never smoothed, even when a loop seam hides it.
+    drawnPlayheadRef.current = null;
+    revealPlayheadRef.current(nextTime);
+  });
+
   useEffect(() => {
     if (!playbackController || !playbackSnapshot.available || !playbackSnapshot.playing || typeof requestAnimationFrame === "undefined") return;
     let frame = 0;
     const tick = () => {
-      const nextTime = projectTimelinePlaybackTime(latestPlaybackSnapshot());
+      const nextTime = readPlayheadTime();
       updatePlayhead(nextTime);
-      const element = timelineViewportRef.current;
       // Page only when the head leaves the visible area. Keep zoom and vertical scroll.
-      if (autoScroll && element && element.clientWidth > 0 && !scrubbing && !editDrag.current &&
-          loopPointerIdRef.current === null && !rangeDragRef.current && !playbackRangePreview &&
-          !clipEditing.indicator && !element.parentElement?.classList.contains("is-panning")) {
-        const currentRange = rangeRef.current;
-        const x = (nextTime - currentRange.start) * pixelsPerSecond;
-        const left = pendingViewRef.current?.scrollLeft ?? element.scrollLeft;
-        const width = element.clientWidth;
-        if (x < left || x > left + width) {
-          const maxLeft = Math.max(0, (Math.max(currentRange.end, playbackRange.end) - currentRange.start) * pixelsPerSecond - width);
-          const desiredLeft = Math.min(maxLeft, Math.max(nextTime < currentRange.start ? -Infinity : 0, x - width * 0.2));
-          const nextLeft = allowViewOutsideRange ? desiredLeft : clampScrollLeft(desiredLeft, duration, pixelsPerSecond, width);
-          if (Math.abs(nextLeft - left) > 0.5) applyView({ pixelsPerSecond, scrollLeft: nextLeft });
-        }
-      }
+      if (autoScroll) revealPlayheadRef.current(nextTime);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playbackController, playbackSnapshot, latestPlaybackSnapshot, updatePlayhead, autoScroll, scrubbing, playbackRangePreview, clipEditing.indicator, pixelsPerSecond, playbackRange.end, allowViewOutsideRange, duration, applyView]);
+  }, [playbackController, playbackSnapshot, readPlayheadTime, updatePlayhead, autoScroll]);
 
   const viewRef = useRef<{ pixelsPerSecond: number; duration: number; width: number }>({ pixelsPerSecond, duration, width: viewport.width });
   viewRef.current = { pixelsPerSecond, duration, width: viewport.width };
@@ -1648,21 +1805,32 @@ export function TimelineEditor({
     // grid") once a frame is at least 6px wide — with second boundaries kept
     // brighter so the rhythm stays readable. Iterated by index (not by
     // accumulating a float step) so frame lines land exactly on frames.
-    const { gridStep, frameGrid } = timelineGridSteps(pixelsPerSecond, fps);
-    const firstIndex = Math.ceil(visibleTimeRange.start / gridStep);
-    const lastIndex = Math.floor(Math.min(range.end, visibleTimeRange.end) / gridStep);
     const transform = createViewTransform(range.start, pixelsPerSecond);
-    for (let index = firstIndex; index <= lastIndex; index += 1) {
-      const gridTime = index * gridStep;
+    const drawGridLine = (gridTime: number, color: string) => {
       const x = Math.round(transform.timeToX(gridTime)) + .5;
-      const onSecond = Math.abs(gridTime - Math.round(gridTime)) < gridStep * .01;
-      context.strokeStyle = onSecond ? colors["grid-major"] : frameGrid ? colors["grid-frame"] : colors["grid-minor"];
+      context.strokeStyle = color;
       context.beginPath();
       context.moveTo(x, scroll.top);
       context.lineTo(x, scroll.top + viewport.height);
       context.stroke();
+    };
+    if (getGridLines) {
+      // Start on a thinning cell so that dense lines do not flicker while scrolling.
+      const cell = TIMELINE_GRID_CELL / pixelsPerSecond;
+      const start = Math.max(range.start, range.start + Math.floor((visibleTimeRange.start - range.start) / cell) * cell);
+      const lines = getGridLines({ start, end: visibleTimeRange.end }).filter(line => line.time >= start && line.time <= visibleTimeRange.end);
+      for (const line of visibleTimelineGridLines(lines, range.start, pixelsPerSecond)) drawGridLine(line.time, line.major ? colors["grid-major"] : colors["grid-minor"]);
+    } else {
+      const { gridStep, frameGrid } = timelineGridSteps(pixelsPerSecond, fps);
+      const firstIndex = Math.ceil(visibleTimeRange.start / gridStep);
+      const lastIndex = Math.floor(Math.min(range.end, visibleTimeRange.end) / gridStep);
+      for (let index = firstIndex; index <= lastIndex; index += 1) {
+        const gridTime = index * gridStep;
+        const onSecond = Math.abs(gridTime - Math.round(gridTime)) < gridStep * .01;
+        drawGridLine(gridTime, onSecond ? colors["grid-major"] : frameGrid ? colors["grid-frame"] : colors["grid-minor"]);
+      }
     }
-    const sourceItems = dataSource.getItems(visibleQuery);
+    const sourceItems = displayItems;
     const preview = editPreview && editDrag.current?.source === dataSource && editDrag.current.revision === revision ? editPreview.next : null;
     const items = preview
       ? [...sourceItems.filter(item => item.id !== preview.id || item.kind !== preview.kind), { ...preview, selected: true }]
@@ -1674,7 +1842,7 @@ export function TimelineEditor({
       const rowIndex = rowIndexById.get(item.rowId);
       if (item.kind === "clip" && editing?.canEditClip(item)) continue;
       if (item.kind === "event-cue" && eventEditing?.canEdit(item)) continue;
-      if (rowIndex != null && clippedRows.has(item.rowId)) drawItem(context, selectedItem ? { ...item, selected: item.id === selectedItem.id && item.kind === selectedItem.kind } : item, rowIndex, transform.timeToX, rowHeight, visibleTimeRange, colors, theme === "light", itemAppearance === "neutral");
+      if (rowIndex != null && clippedRows.has(item.rowId)) drawItem(context, { ...item, selected: selection.isSelected(item, selectedItem ? item.id === selectedItem.id && item.kind === selectedItem.kind : Boolean(item.selected)) }, rowIndex, transform.timeToX, rowHeight, visibleTimeRange, colors, theme === "light", itemAppearance === "neutral", eventEditing?.showLabels);
     }
     if (columns.length > 0) {
       for (const column of columns) {
@@ -1696,7 +1864,7 @@ export function TimelineEditor({
       keysPainted: columns.length > 0 ? columns.length : keys.length,
       devicePixelRatio: dpr,
     });
-  }, [colors, theme, itemAppearance, selectedItem?.id, selectedItem?.kind, selectedKeySet, editPreview, editing, eventEditing, dataSource, devicePixelRatio, pixelsPerSecond, range.end, range.start, revision, rowHeight, rowIds, rowQuery.start, rows, scroll.left, scroll.top, visibleQuery, viewport.height, viewport.width, onPerformanceSummary, visibleTimeRange.start, visibleTimeRange.end]);
+  }, [colors, theme, itemAppearance, selectedItem?.id, selectedItem?.kind, selectedKeySet, editPreview, editing, eventEditing, itemSelection?.canSelect, Boolean(itemSelection), selection.highlighted, displayItems, getGridLines, dataSource, devicePixelRatio, pixelsPerSecond, range.end, range.start, revision, rowHeight, rowIds, rowQuery.start, rows, scroll.left, scroll.top, visibleQuery, viewport.height, viewport.width, onPerformanceSummary, visibleTimeRange.start, visibleTimeRange.end]);
 
   // Tick labels use a monospace font. Measuring a fixed sample tracks host font
   // size changes without coupling label layout to whichever ticks were rendered.
@@ -1733,7 +1901,7 @@ export function TimelineEditor({
   } : undefined;
 
   return (
-    <TimelineTooltipContext.Provider value={slots?.tooltip}><section ref={rootRef} data-view-start={range.start} data-view-end={range.end} onKeyDown={onViewportKeyDown} className={`${rootClassName}${sidebar ? " timeline-editor--with-sidebar" : ""}`} data-theme={theme} aria-label={labels.editor} style={{ "--timeline-row-zoom": rowZoom, ...(treeWidth === null ? {} : { "--timeline-tree-width": `min(${treeWidth}px, max(120px, calc(100% - 160px)))` }) } as CSSProperties}>
+    <TimelineTooltipContext.Provider value={slots?.tooltip}><section ref={rootRef} data-view-start={range.start} data-view-end={range.end} onKeyDownCapture={onShortcutKeyDown} onKeyDown={onViewportKeyDown} className={`${rootClassName}${sidebar ? " timeline-editor--with-sidebar" : ""}`} data-theme={theme} aria-label={labels.editor} style={{ "--timeline-row-zoom": rowZoom, ...(treeWidth === null ? {} : { "--timeline-tree-width": `min(${treeWidth}px, max(120px, calc(100% - 160px)))` }) } as CSSProperties}>
       <div ref={rowHeightProbeRef} className="timeline-editor__row-height-probe" aria-hidden="true" />
       <header className="timeline-editor__header">
         <div className="timeline-editor__toolbar">
@@ -1767,7 +1935,7 @@ export function TimelineEditor({
               onCommit={rate => dispatchTransport({ type: "setRate", rate })} />
           </div>
           <EditableNumber buttonRef={readoutRef} value={displayMode === "frames" ? Math.round(time * fps) : time}
-            getValue={() => displayMode === "frames" ? Math.round(currentReadoutTime() * fps) : currentReadoutTime()}
+            getValue={() => displayMode === "frames" ? Math.round(readPlayheadTime() * fps) : readPlayheadTime()}
             display={playbackReadout} label={labels.currentTime} inputLabel={displayMode === "frames" ? labels.currentFrame : labels.currentSeconds}
             title={labels.enterCurrentTime} className="timeline-editor__readout"
             inputClassName="timeline-editor__readout timeline-editor__time-input"
@@ -1782,21 +1950,21 @@ export function TimelineEditor({
             <TimelineTooltip><summary className="timeline-editor__button" aria-label={labels.settings} title={labels.settings}><SettingsIcon /></summary></TimelineTooltip>
             <div className="timeline-editor__settings-panel" style={{ maxHeight: viewport.height }}>
               <span className="timeline-editor__settings-heading">{labels.settingsControls}</span>
-              <label>{labels.operationPreset}
-                <select aria-label={labels.operationPreset} value={keyboardPreset} onChange={event => setKeyboardPreset(normalizeKeyboardPreset(event.target.value))}>
+              <label className="timeline-editor__settings-field">{labels.operationPreset}
+                <select className="timeline-editor__settings-control" aria-label={labels.operationPreset} value={keyboardPreset} onChange={event => setKeyboardPreset(normalizeKeyboardPreset(event.target.value))}>
                   {(Object.keys(keyboardPresets) as TimelineKeyboardPreset[]).map(preset => <option key={preset} value={preset}>{labels.operationPresetName(preset)}</option>)}
                 </select>
               </label>
-              <label>{labels.autoScroll}
-                <input type="checkbox" aria-label={labels.autoScroll} checked={autoScroll} onChange={event => setAutoScroll(event.target.checked)} />
+              <label className="timeline-editor__settings-field">{labels.autoScroll}
+                <input className="timeline-editor__settings-control" type="checkbox" aria-label={labels.autoScroll} checked={autoScroll} onChange={event => setAutoScroll(event.target.checked)} />
               </label>
               <span className="timeline-editor__settings-heading">{labels.settingsDisplay}</span>
-              <label>{labels.timeDisplay}
-                <select aria-label={labels.timeDisplay} value={displayMode} onChange={event => setDisplayMode(event.target.value as "frames" | "seconds")}>
+              <label className="timeline-editor__settings-field">{labels.timeDisplay}
+                <select className="timeline-editor__settings-control" aria-label={labels.timeDisplay} value={displayMode} onChange={event => setDisplayMode(event.target.value as "frames" | "seconds")}>
                   <option value="frames">{labels.frames}</option><option value="seconds">{labels.seconds}</option>
                 </select>
               </label>
-              <label>{labels.frameRate}
+              <label className="timeline-editor__settings-field">{labels.frameRate}
                 {frameRateOptions ? (
                   <select
                     className="timeline-editor__fps timeline-editor__fps-select"
@@ -1807,7 +1975,7 @@ export function TimelineEditor({
                     {frameRateOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 ) : onFrameRateChange ? (
-                  <input key={fps} type="number" aria-label={labels.frameRate} defaultValue={fps} step="any"
+                  <input className="timeline-editor__settings-control" key={fps} type="number" aria-label={labels.frameRate} defaultValue={fps} step="any"
                     onBlur={event => {
                       const value = Number(event.currentTarget.value);
                       if (event.currentTarget.value.trim() && Number.isFinite(value) && value > 0 && value !== fps) onFrameRateChange(String(value));
@@ -1825,8 +1993,8 @@ export function TimelineEditor({
               <span className="timeline-editor__settings-heading">{labels.settingsPlayback}</span>
               {(["start", "end"] as const).map(edge => {
                 const displayed = displayMode === "frames" ? Math.round(playbackRange[edge] * fps) : playbackRange[edge];
-                return <label key={edge}> {edge === "start" ? labels.rangeStart : labels.rangeEnd} ({displayMode === "frames" ? "f" : "s"})
-                  <input key={`${displayed}:${displayMode}:${fps}`} type="number" aria-label={edge === "start" ? labels.playbackStartTime : labels.playbackEndTime}
+                return <label className="timeline-editor__settings-field" key={edge}> {edge === "start" ? labels.rangeStart : labels.rangeEnd} ({displayMode === "frames" ? "f" : "s"})
+                  <input className="timeline-editor__settings-control" key={`${displayed}:${displayMode}:${fps}`} type="number" aria-label={edge === "start" ? labels.playbackStartTime : labels.playbackEndTime}
                     defaultValue={displayed} step={displayMode === "frames" ? 1 : 1 / fps}
                     disabled={!canTransport || !onChangePlaybackRange}
                     onBlur={event => { event.currentTarget.value = String(displayed); }}
@@ -1849,7 +2017,7 @@ export function TimelineEditor({
                     }} />
                 </label>;
               })}
-              <label>{labels.speed}
+              <label className="timeline-editor__settings-field">{labels.speed}
                 <EditableNumber value={playbackRate} label={labels.playbackSpeed} inputClassName="timeline-editor__rate-input" disabled={!canTransport} isValid={rate => rate > 0} onCommit={rate => dispatchTransport({ type: "setRate", rate })} />
               </label>
               {slots?.settings}
@@ -1918,6 +2086,7 @@ export function TimelineEditor({
             onLostPointerCapture={event => { if (editDrag.current) finishScrub(event, true); }}
             onScroll={onScroll}
             {...clipEditing.handlers}
+            {...selection.handlers}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={(event) => finishScrub(event, false)}
@@ -1927,8 +2096,10 @@ export function TimelineEditor({
             <div className="timeline-editor__content" style={{ width: totalWidth, height: totalHeight }} />
             <canvas className="timeline-editor__canvas" ref={canvasRef} />
             {editableClips.map(clip => clip.kind === "clip" ? clipEditing.renderClip(clip, rowQuery.start + rows.findIndex(row => row.id === clip.rowId)) : null)}
-            {eventEditing && dataSource.getItems(visibleQuery).map(item => item.kind === "event-cue" && eventEditing.canEdit(item) ? <EventCue key={item.id} neutral={itemAppearance === "neutral"} labels={labels} cue={item} editing={eventEditing} rowIndex={rowQuery.start + rows.findIndex(row => row.id === item.rowId)} rowHeight={rowHeight} scale={pixelsPerSecond} range={range} fps={fps} snap={snap} displayMode={displayMode} /> : null)}
+            {eventEditing && displayItems.map(item => item.kind === "event-cue" && eventEditing.canEdit(item) ? <EventCue key={item.id} neutral={itemAppearance === "neutral"} labels={labels} cue={item} editing={eventEditing} rowIndex={rowQuery.start + rows.findIndex(row => row.id === item.rowId)} rowHeight={rowHeight} scale={pixelsPerSecond} range={range} fps={fps} snap={snap} displayMode={displayMode}
+              selected={selection.isSelected(item, eventEditing.selectedId === item.id)} snapTime={snapTime} session={editSession} /> : null)}
             {clipEditing.indicator}
+            {selection.marquee}
             {canTransport && [(playbackRangePreview ?? playbackRange).start, (playbackRangePreview ?? playbackRange).end].map((boundary, index) => <TimelineTooltip key={index}><div className={`timeline-editor__playback-boundary timeline-editor__playback-boundary--${index === 0 ? "start" : "end"}`} title={index === 0 ? labels.playbackStart : labels.playbackEnd} style={{ left: (boundary - range.start) * pixelsPerSecond, height: Math.max(totalHeight, viewport.height) }} /></TimelineTooltip>)}
             <div className="timeline-editor__range-action">{slots?.diagnosticAction}</div>
           </div>

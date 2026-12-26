@@ -91,6 +91,68 @@ export function projectTimelinePlaybackTime(
   return Math.min(range.end, projected);
 }
 
+/** Playing clocks may differ by less than this without counting as a seek, in timeline seconds. */
+export const TIMELINE_PLAYBACK_JUMP_SECONDS = 0.25;
+
+function playbackLoop(snapshot: TimelinePlaybackSnapshot): TimeRange | null {
+  if (!snapshot.looping) return null;
+  const range = snapshot.range ?? { start: 0, end: snapshot.duration };
+  const loop = clampTimelineLoopRange(snapshot.loopRange, range) ?? range;
+  return loop.end > loop.start ? loop : null;
+}
+
+/**
+ * Time to draw the playhead at. A playing clock that reports slightly behind
+ * the drawn playhead holds it in place until the clock catches up. Loop wraps,
+ * larger corrections and paused clocks apply at once. Pass `null` as the
+ * previous time after a seek or a controller change.
+ */
+export function settleTimelinePlayheadTime(
+  previousTime: number | null,
+  snapshot: TimelinePlaybackSnapshot,
+  nowUnixMs = Date.now(),
+): number {
+  const time = projectTimelinePlaybackTime(snapshot, nowUnixMs);
+  if (previousTime === null || !snapshot.available || !snapshot.playing) return time;
+  let behind = previousTime - time;
+  let limit = TIMELINE_PLAYBACK_JUMP_SECONDS;
+  const loop = playbackLoop(snapshot);
+  if (loop && time >= loop.start) {
+    if (previousTime < loop.start || previousTime >= loop.end) return time;
+    // Measured around the loop: a wrap is a small step forward, and a clock
+    // still short of the seam is a small step back.
+    const span = loop.end - loop.start;
+    behind = (behind + span) % span;
+    limit = Math.min(limit, span / 2);
+  }
+  return behind > 0 && behind < limit ? previousTime : time;
+}
+
+/**
+ * Whether the clock moved discontinuously between two samples. While paused any
+ * change counts; otherwise the new sample must differ from the time predicted
+ * by the previous one. Loop wraps do not count.
+ */
+export function isTimelinePlaybackJump(
+  previous: TimelinePlaybackSnapshot,
+  next: TimelinePlaybackSnapshot,
+  previousReceivedAtUnixMs: number,
+  nowUnixMs = Date.now(),
+): boolean {
+  if (!previous.available || !next.available) return false;
+  if (!previous.playing && !next.playing) return previous.time !== next.time;
+  const earliest = projectTimelinePlaybackTime(previous, nowUnixMs);
+  // Without a sample time the clock may or may not have advanced since.
+  const latest = previous.playing && previous.sampledAtUnixMs === undefined
+    ? earliest + Math.max(0, nowUnixMs - previousReceivedAtUnixMs) / 1000 * (previous.rate ?? 1)
+    : earliest;
+  const time = projectTimelinePlaybackTime(next, nowUnixMs);
+  const deviation = (value: number) => Math.max(earliest - value, value - latest, 0);
+  const loop = playbackLoop(next) ?? playbackLoop(previous);
+  const span = loop ? loop.end - loop.start : 0;
+  return Math.min(deviation(time), deviation(time + span), deviation(time - span)) >= TIMELINE_PLAYBACK_JUMP_SECONDS;
+}
+
 export function createLocalPlaybackController(durationOrRange: number | TimeRange, initialTime?: number): TimelinePlaybackController {
   let range = typeof durationOrRange === "number" ? { start: 0, end: durationOrRange } : durationOrRange;
   let duration = range.end - range.start;

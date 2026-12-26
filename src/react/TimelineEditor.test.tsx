@@ -48,7 +48,7 @@ beforeEach(() => {
   const context = {
     setTransform: vi.fn(), clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(),
     beginPath: vi.fn(), closePath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), arcTo: vi.fn(), arc: vi.fn(),
-    fill: vi.fn(), stroke: vi.fn(), fillRect: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillText: vi.fn(),
+    fill: vi.fn(), stroke: vi.fn(), fillRect: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillText: vi.fn(), measureText: vi.fn(() => ({ width: 0 })),
   } as unknown as CanvasRenderingContext2D;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
   class TestResizeObserver {
