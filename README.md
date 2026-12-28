@@ -133,6 +133,30 @@ time and drift exceeding 80 ms restart it. The tolerance is configurable in
 canonical timeline seconds. `clear` and `dispose` invalidate pending loads.
 `dispose` does not close the caller-owned AudioContext.
 
+### Sound while scrubbing
+
+The editor never plays audio. `onScrub` tells the host which position the user moved
+to while the transport is stopped, and the host decides what to play:
+
+```tsx
+<TimelineEditor onScrub={({ time, item, mode }) => audio.scrub(time)} />
+```
+
+- Playhead drags, clicks, frame steps and jumps report the playhead as `time`.
+- Item drags and keyboard moves also report `item` and `mode`. `time` is then the start
+  of the item, or its end while that edge is resized. For a group it is the item
+  pressed last; for a rolling edit it is the shared cut.
+- Repeated positions, releasing the pointer, playback and seeks made by the host do not
+  report anything. A drag on the ruler during playback pauses it, so that drag does.
+
+`audio.scrub(time, placement?)` is an optional player for this callback; any other audio
+engine works too. It sounds 120 ms at a position. Samples start at least 60 ms apart:
+positions in between are skipped, but the latest one always sounds. Omit `placement`
+when audio zero is timeline zero. `audio.stopScrub()` silences it; `sync` with a playing
+sample does so too. The context must be running, as for `sync`.
+
+### Audio limits
+
 Decoded audio occupies full PCM memory; rate changes also change pitch.
 Short audio becomes silent at its end, and long audio never extends the timeline.
 The preview is driven by the same host sample as audio, not by an audio clock.
@@ -376,6 +400,9 @@ items that cannot be moved, are on locked rows, or are no longer in the data sou
   frame. It applies to item drags while Snap is on and Alt is not held.
 - `onEditPreview(edits)` reports each new proposal during a drag, then `null` after the
   commit callback or on cancel. Do not write previews to the data source.
+- `onScrub({ time, item?, mode? })` reports positions to preview with sound; see
+  [Sound while scrubbing](#sound-while-scrubbing). It runs after `onEditPreview` during a
+  drag, and after the commit callback for keyboard moves.
 - `getGridLines(range)` returns `{ time, major? }[]` to replace the vertical grid lines,
   for example with bars and beats. Lines closer than 6px are reduced to major lines and
   then thinned out. The ruler keeps showing time.

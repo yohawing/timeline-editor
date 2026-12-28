@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTimelineAudio } from "./index";
 import type { TimelinePlaybackSnapshot } from "../core/playback";
 
@@ -8,7 +8,7 @@ function fixture() {
   const context = {
     currentTime: 0, state: "running", destination: {},
     decodeAudioData: vi.fn(async () => ({ duration: 20, length: 0, numberOfChannels: 0 } as AudioBuffer)),
-    createGain: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn(), gain: { setTargetAtTime: vi.fn() } })),
+    createGain: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn(), gain: { setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn() } })),
     createBufferSource: () => {
       const node = { start: vi.fn(), stop: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), playbackRate: { value: 1 }, onended: null };
       nodes.push(node); return node;
@@ -133,4 +133,70 @@ it("plays a negative placement from the matching source offset at frame zero and
   audio.sync(sample(0, { looping: true, loopRange: { start: 0, end: 5 } }), true, placement);
   expect(nodes[2].start).toHaveBeenCalledWith(0, 2, 5);
   audio.dispose();
+});
+
+describe("scrub samples", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const offsets = (nodes: ReturnType<typeof fixture>["nodes"]) => nodes.map(node => node.start.mock.calls[0][1]);
+  async function loaded() {
+    const f = fixture(); await f.audio.load(new ArrayBuffer(0));
+    /** Timers and the audio clock move together. */
+    const wait = (ms: number) => { for (let i = 0; i < ms; i += 5) { f.context.currentTime += 0.005; vi.advanceTimersByTime(5); } };
+    return { ...f, wait };
+  }
+
+  it("sounds one short faded sample at the position", async () => {
+    const { audio, context, nodes, wait } = await loaded();
+    audio.scrub(4); wait(500);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].start).toHaveBeenCalledWith(0.01, 4, 0.12);
+    const { gain } = context.createGain.mock.results[0].value;
+    expect(gain).toMatchObject({ value: 0 }); // silent before the first event, or the first sample can click
+    expect(gain.setValueAtTime.mock.calls[0]).toEqual([0, 0.01]);
+    expect(gain.linearRampToValueAtTime.mock.calls.at(-1)).toEqual([0, 0.13]);
+  });
+  it("spaces out a fast drag, fades each sample into the next and always ends on the last position", async () => {
+    const { audio, context, nodes, wait } = await loaded();
+    for (let i = 0; i <= 20; i++) { audio.scrub(5 + i / 10); wait(10); }
+    wait(300);
+    expect(nodes.length).toBeGreaterThanOrEqual(3);
+    expect(nodes.length).toBeLessThanOrEqual(5);
+    expect(offsets(nodes)[0]).toBe(5);
+    expect(offsets(nodes).at(-1)).toBe(7);
+    const starts = nodes.map(node => node.start.mock.calls[0][0] as number);
+    starts.slice(1).forEach((start, i) => expect(start - starts[i]).toBeGreaterThan(0.055));
+    nodes.slice(0, -1).forEach((node, i) => { expect(node.stop.mock.calls[0][0]).toBeCloseTo(starts[i + 1] + 0.004, 6); });
+    expect(nodes.at(-1)!.stop).not.toHaveBeenCalled();
+    expect(context.createGain).toHaveBeenCalledTimes(nodes.length);
+  });
+  it("ignores a snapped position repeated by pointer moves, but sounds a later return to it", async () => {
+    const { audio, nodes, wait } = await loaded();
+    for (let i = 0; i < 40; i++) { audio.scrub(3); wait(10); }
+    expect(nodes).toHaveLength(1);
+    wait(200); audio.scrub(3); expect(nodes).toHaveLength(2);
+  });
+  it("respects the placement and stays silent outside the audio", async () => {
+    const { audio, nodes, wait } = await loaded();
+    const placement = { start: 3, end: 8, sourceOffset: 2 };
+    audio.scrub(2.9, placement); audio.scrub(8, placement); audio.scrub(-1); audio.scrub(20); audio.scrub(Number.NaN); wait(200);
+    expect(nodes).toHaveLength(0);
+    audio.scrub(4, placement); expect(nodes[0].start).toHaveBeenCalledWith(expect.any(Number), 3, 0.12);
+    wait(200); audio.scrub(7.95, placement);
+    expect(nodes[1].start.mock.calls[0][2]).toBeCloseTo(0.05, 6);
+    wait(200); audio.scrub(24, { start: 3, end: 60, loop: true });
+    expect(nodes[2]).toMatchObject({ loop: true }); expect(offsets(nodes)[2]).toBe(1);
+  });
+  it("drops the pending sample when playback starts, on stopScrub, clear and a suspended context", async () => {
+    const { audio, context, nodes, wait } = await loaded();
+    audio.scrub(1); wait(10); audio.scrub(2); audio.sync(sample(2)); wait(200);
+    expect(offsets(nodes)).toEqual([1, 2]); // the second one is the follower
+    expect(nodes[1].start).toHaveBeenCalledWith(expect.any(Number), 2, 10);
+    expect(nodes[0].stop).toHaveBeenCalledOnce();
+    audio.sync(sample(2, { playing: false }));
+    audio.scrub(3); wait(10); audio.scrub(4); audio.stopScrub(); wait(200); expect(nodes).toHaveLength(3);
+    audio.scrub(4); audio.sync(sample(4, { playing: false })); expect(nodes[3].stop).not.toHaveBeenCalled();
+    context.state = "suspended"; wait(200); audio.scrub(5); expect(nodes).toHaveLength(4);
+    context.state = "running"; audio.clear(); audio.scrub(6); expect(nodes).toHaveLength(4);
+  });
 });

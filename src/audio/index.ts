@@ -4,6 +4,17 @@ import type { TimeRange } from "../core/contracts";
 import type { TimelinePlaybackSnapshot } from "../core/playback";
 import { clampTimelineLoopRange } from "../core/display";
 
+/** Length of one scrub sample. A newer position cuts it short. */
+const SCRUB_SECONDS = 0.12;
+/** Shortest time between two scrub samples; positions in between are skipped. */
+const SCRUB_INTERVAL = 0.06;
+/** Fade at both ends of a scrub sample, against clicks. */
+const SCRUB_FADE = 0.004;
+/** Envelopes are scheduled this far ahead, past the blocks already rendered. */
+const SCRUB_LEAD = 0.01;
+
+type TimelineAudioPlacement = TimeRange & { sourceOffset?: number; loop?: boolean };
+
 /** One audio asset, following fresh host samples in canonical seconds.
  * The caller owns the context and must resume it from a user gesture.
  */
@@ -23,6 +34,50 @@ export function createTimelineAudio(context: AudioContext, driftTolerance = 0.08
   let rate = 1;
   let end = 0;
   let lastTime = -Infinity;
+  let grain: { node: AudioBufferSourceNode; gain: AudioParam; start: number; fadeOut: number } | null = null;
+  let scrubTimer: ReturnType<typeof setTimeout> | undefined;
+  let scrubKey = "";
+  let scrubbedAt = -Infinity;
+  /** Fades the sounding scrub sample out early, once its fade-in is complete. */
+  const releaseGrain = () => {
+    if (!grain) return;
+    const { node, gain, start, fadeOut } = grain;
+    const at = Math.max(context.currentTime + SCRUB_LEAD, start + SCRUB_FADE);
+    grain = null;
+    if (at >= fadeOut) return;
+    gain.cancelScheduledValues(fadeOut);
+    gain.setValueAtTime(1, at);
+    gain.linearRampToValueAtTime(0, at + SCRUB_FADE);
+    node.stop(at + SCRUB_FADE);
+  };
+  const stopScrub = () => {
+    if (scrubTimer !== undefined) clearTimeout(scrubTimer);
+    scrubTimer = undefined;
+    scrubKey = "";
+    releaseGrain();
+  };
+  const playGrain = (offset: number, seconds: number, looping: boolean) => {
+    releaseGrain();
+    const start = context.currentTime + SCRUB_LEAD;
+    const fade = Math.min(SCRUB_FADE, seconds / 2);
+    const fadeOut = start + seconds - fade;
+    const node = context.createBufferSource();
+    const envelope = context.createGain();
+    node.buffer = buffer;
+    node.loop = looping;
+    // Rounding can apply the event at `start` one sample late, after the source
+    // has begun; without this that sample would pass at full level and click.
+    envelope.gain.value = 0;
+    envelope.gain.setValueAtTime(0, start);
+    envelope.gain.linearRampToValueAtTime(1, start + fade);
+    envelope.gain.setValueAtTime(1, fadeOut);
+    envelope.gain.linearRampToValueAtTime(0, start + seconds);
+    node.connect(envelope);
+    envelope.connect(output ?? context.destination);
+    node.onended = () => { node.disconnect(); envelope.disconnect(); };
+    node.start(start, offset, seconds);
+    grain = { node, gain: envelope.gain, start, fadeOut };
+  };
   const stop = () => {
     if (source) {
       source.onended = null;
@@ -57,6 +112,7 @@ export function createTimelineAudio(context: AudioContext, driftTolerance = 0.08
       catch (error) { if (ticket !== generation || disposed) return null; throw error; }
       if (ticket !== generation || disposed) return null;
       stop();
+      stopScrub();
       buffer = decoded;
       return { duration: decoded.duration, waveform: createAudioWaveform(decoded) };
     },
@@ -66,8 +122,9 @@ export function createTimelineAudio(context: AudioContext, driftTolerance = 0.08
      * at placement.start (default zero); loop repeats the full source.
      * Placement end or the transport boundary stops this clip.
      */
-    sync(sample: TimelinePlaybackSnapshot, discontinuity = false, placement?: TimeRange & { sourceOffset?: number; loop?: boolean }): void {
+    sync(sample: TimelinePlaybackSnapshot, discontinuity = false, placement?: TimelineAudioPlacement): void {
       if (disposed) return;
+      if (sample.playing) stopScrub();
       const timelineStart = sample.range?.start ?? 0;
       const start = placement?.start ?? timelineStart;
       const finish = sample.range?.end ?? sample.duration;
@@ -106,7 +163,35 @@ export function createTimelineAudio(context: AudioContext, driftTolerance = 0.08
       node.onended = () => { node.disconnect(); };
       node.start(anchorContext, offset, looping ? boundary - sample.time : Math.min(buffer.duration - offset, boundary - sample.time));
     },
-    clear(): void { ++generation; stop(); buffer = null; },
-    dispose(): void { disposed = true; ++generation; stop(); buffer = null; output?.disconnect(); output = null; },
+    /** Sounds a short sample at `time`; made for the editor's `onScrub`, while the
+     * transport is stopped. Call it for every new position: samples are
+     * spaced out, and the latest position always sounds. Repeating a position
+     * while it sounds is ignored. Needs a running context, like `sync`; without a
+     * placement, audio zero is timeline zero.
+     */
+    scrub(time: number, placement?: TimelineAudioPlacement): void {
+      if (disposed || !buffer || context.state !== "running") return;
+      const looping = placement?.loop ?? false;
+      const mediaTime = time - (placement?.start ?? 0) + (placement?.sourceOffset ?? 0);
+      const offset = looping ? mediaTime % buffer.duration : mediaTime;
+      const seconds = Math.min(SCRUB_SECONDS, (placement?.end ?? Infinity) - time, looping ? Infinity : buffer.duration - offset);
+      // A position without sound also silences the previous one.
+      if (!(time >= (placement?.start ?? -Infinity) && offset >= 0 && seconds > 0)) { stopScrub(); return; }
+      const now = context.currentTime;
+      const key = `${offset}:${seconds}`;
+      const repeated = key === scrubKey && now - scrubbedAt < SCRUB_SECONDS;
+      scrubKey = key;
+      scrubbedAt = now;
+      if (repeated) return;
+      if (scrubTimer !== undefined) clearTimeout(scrubTimer);
+      scrubTimer = undefined;
+      const wait = grain ? grain.start + SCRUB_INTERVAL - now : 0;
+      if (wait <= 0) playGrain(offset, seconds, looping);
+      else scrubTimer = setTimeout(() => { scrubTimer = undefined; if (context.state === "running") playGrain(offset, seconds, looping); }, wait * 1000);
+    },
+    /** Silences `scrub`. `sync` does this by itself once playback runs. */
+    stopScrub,
+    clear(): void { ++generation; stop(); stopScrub(); buffer = null; },
+    dispose(): void { disposed = true; ++generation; stop(); stopScrub(); buffer = null; output?.disconnect(); output = null; },
   };
 }

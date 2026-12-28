@@ -66,6 +66,7 @@ export function useItemSelection({ selection, dataSource, revision, viewport, ra
 }) {
   const gesture = useRef<Gesture | null>(null);
   const suppressClick = useRef(false);
+  const pressed = useRef<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const items = selection?.items ?? NO_ITEMS;
   const selectedKeys = useMemo(() => new Set(items.map(itemKey)), [items]);
@@ -122,7 +123,8 @@ export function useItemSelection({ selection, dataSource, revision, viewport, ra
       const time = range.start + (clientX - element.getBoundingClientRect().left + element.scrollLeft) / scale;
       current.edits = proposeTimelineGroupMove(current.members, current.item, time - current.origin.time, moveBounds(current.members), fps, snap(current.item, altKey));
       setDraft({ kind: "move", edits: current.edits, source: current.source, revision: current.revision });
-      session.report(current.edits);
+      const anchor = itemKey(current.item);
+      session.report(current.edits, current.edits.find(edit => itemKey(edit.item) === anchor));
     }
   };
   // Content under a still pointer changes when the view scrolls or zooms.
@@ -160,6 +162,7 @@ export function useItemSelection({ selection, dataSource, revision, viewport, ra
       suppressClick.current = false;
       if (!selection || event.button !== 0 || gesture.current || (event.target as HTMLElement).closest(".timeline-editor__range-action")) return;
       const { item, edge } = hitTest(event);
+      pressed.current = item ? itemKey(item) : null;
       const click = clickAt(event);
       const toggles = event.ctrlKey || event.metaKey;
       const kind = event.shiftKey ? "marquee"
@@ -252,7 +255,7 @@ export function useItemSelection({ selection, dataSource, revision, viewport, ra
       const members = selectedItems().filter(canMove);
       if (members.length > 0) {
         const edits = proposeTimelineGroupMove(members, members[0], (event.key === "ArrowLeft" ? -1 : 1) / fps, moveBounds(members), fps, false);
-        if (edits.some(isChanged)) selection.onMove(edits);
+        if (edits.some(isChanged)) { selection.onMove(edits); session.nudge(edits.find(edit => itemKey(edit.item) === pressed.current) ?? edits[0]); }
       }
     }
     return consume();
