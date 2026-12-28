@@ -16,6 +16,7 @@ The package owns rendering, row/time virtualization, Canvas device-pixel-ratio h
 - `@yohawing/timeline-editor` exports `TimelineEditor`, public props, and playback types.
 - `@yohawing/timeline-editor/core` exports the synchronous `TimelineDataSource` contracts, display/layout helpers, and the optional local browser playback controller.
 - `@yohawing/timeline-editor/audio` exports the optional Web Audio follower (no React or Tauri dependency).
+- `@yohawing/timeline-editor/media` exports the optional `<audio>` / `<video>` playback controller (no React dependency).
 - `@yohawing/timeline-editor/styles.css` exports standalone dark-theme defaults using `--timeline-*` variables.
 
 `TimelineDataSource` is synchronous for reads and uses `subscribe` for revision changes. `TimelinePlaybackController` is transport-neutral: it exposes `getSnapshot`, `subscribe`, and `dispatch`. When no controller is provided, the editor still renders and scrubs but transport buttons stay disabled. The package does not inspect Tauri globals, call IPC, or listen to app-specific window events.
@@ -139,6 +140,27 @@ Browser tests check real WAV decoding and offline PCM offset/rate output; they
 do not measure physical speaker/display latency. Use an audio reference against
 the preview to inspect your device; hardware latency compensation is not applied.
 
+### Media element playback
+
+`createMediaPlaybackController(media, { range? })` makes an existing `<audio>` or
+`<video>` element the timeline's clock:
+
+```ts
+import { createMediaPlaybackController } from "@yohawing/timeline-editor/media";
+
+const controller = createMediaPlaybackController(videoElement);
+// <TimelineEditor playbackController={controller} ... />
+controller.dispose(); // stops observing; does not pause the element
+```
+
+All playback commands are supported. `range` limits playback to part of the media.
+While the element starts, seeks or buffers, the snapshot stays `playing` without
+`sampledAtUnixMs`, so the playhead waits instead of running ahead. Looping returns
+to the start of the loop range (or playback range), including at the end of the
+media; the controller takes over `media.loop` until it is disposed. `dispatch`
+returns a promise for `play` that rejects when the browser refuses playback. An
+`AbortError` caused by pausing is ignored.
+
 ### Clip properties
 
 Double-click an editable clip to open the demo's right-side inspector. Mute and
@@ -165,7 +187,7 @@ inspector is contained in TimelineEditor and does not resize the preview.
 
 Track labels support optional `onRenameRow(rowId, label)` for double-click editing
 (Enter/blur commits, Escape cancels, blank labels are ignored). The host owns
-renaming and undo. `--timeline-track-font-size` adjusts label text (default 0.65rem).
+renaming and undo. `--timeline-track-font-size` adjusts label text (default 0.65 × `--timeline-unit`, at least 10px).
 
 Use `initialViewState` and `onViewStateChange` to restore and observe track width,
 time zoom, row zoom, Snap and frames/seconds display preferences. Initial values
@@ -194,7 +216,8 @@ and End fields are also available in the demo inspector. Left trimming advances
 `sourceOffset` without moving the media content. `sourceDuration` describes the
 full asset and `loop` repeats that source until the clip end. Waveforms use the
 same source mapping; moving the clip preserves its offset. Turning Loop off
-limits the section to the remaining source. Clip looping is independent of the
+limits the section to the remaining source. A clip without `sourceOffset`,
+`sourceDuration` and `waveform` can be extended left to the start of the range. Clip looping is independent of the
 transport Loop button. Both trim and inspector edits support undo and persistence.
 
 The demo edits its independent playback range with the ruler handles, without
@@ -279,6 +302,23 @@ The demo's own preview and controls use separate `--example-*` variables in
 `example.css`; library styles do not impose colors on the host application's preview.
 
 
+### Sizing and host stylesheets
+
+Sizes are multiples of `--timeline-unit`, which defaults to `1rem`. Set it on
+`.timeline-editor` when the page's root font size is not 16px:
+
+```css
+.timeline-editor { --timeline-unit: 16px; }
+```
+
+Small text never goes below 10px. `--timeline-clip-font-size` (default `10px`) sets
+the DOM and Canvas clip label size.
+
+Element selectors in the host page, such as `button { padding: … }` or
+`header { display: flex }`, do not affect elements the editor draws. They still
+apply to your own slot content. Host rules that use a class, id or attribute still
+win, so deliberate overrides keep working.
+
 ### Host editing compatibility
 
 `editing` accepts either the clip-specific callbacks above or the compact host
@@ -287,6 +327,60 @@ contract `{ onSelect?, onStart?, onCommit }`. The latter proposes a
 data. `selectedItem={{ id, kind }}` controls Canvas selection. Escape, pointer
 cancellation, or a data-source/revision change cancels a pending commit.
 `proposeTimelineItemEdit` is also exported from `/core` for host-side edits.
+
+### Multi-selection
+
+`itemSelection` selects several clips, cues, markers and event cues at once. It works
+with every editing mode, and the host owns the list:
+
+```tsx
+<TimelineEditor
+  dataSource={dataSource}
+  itemSelection={{
+    items,                                       // readonly { id, kind }[]
+    onChange: setItems,                          // the complete next selection
+    canSelect: item => !item.disabled,           // optional
+    onMove: edits => applyEdits(edits),          // optional, once per gesture
+    onDelete: items => removeItems(items),       // optional
+  }}
+/>
+```
+
+| Gesture | Result |
+| --- | --- |
+| Shift+drag | Select the items the marquee touches; Ctrl/Cmd+Shift adds to the selection |
+| Shift, Ctrl or Cmd+click | Add or remove one item |
+| Click | Select that item, in addition to the existing callbacks |
+| Drag a selected item | Move all of them by the same time; rows do not change |
+| Ctrl/Cmd+Left/Right, Delete | Move by one frame or delete, with one callback |
+| Escape | Cancel the gesture, or clear the selection |
+
+A marquee can start on top of an item, does not seek, and keeps items that scrolled
+out of view. Items on locked rows are skipped. While several items are selected,
+`editing.onDelete` and `eventEditing.onDelete` are not called. A group move leaves out
+items that cannot be moved, are on locked rows, or are no longer in the data source.
+`proposeTimelineGroupMove` in `/core` computes the same edits.
+
+### Editing options
+
+- `TimelineEditing.getClipOperations(clip)` returns `{ move?, resizeStart?, resizeEnd? }`;
+  `false` turns an operation off. The clip can still be selected.
+- `TimelineEditing.onResizeClip(id, range, edge)` also receives the dragged edge.
+- `TimelineEditing.canRollClips(left, right)` and `onRollClips(leftId, rightId, time)`
+  drag the shared edge of two touching clips on the same row and lane. `onResizeClip`
+  is not called for this edit.
+- `TimelineClip.lane` (`{ index, count }`) splits a row into equal parts, for example to
+  show overlapping clips. The host assigns the lanes.
+- `TimelineEventEditing.showLabels` shows `cue.label` above event cues.
+- `snapTime(time, { item, mode })` returns a snapped time, or `null` for the nearest
+  frame. It applies to item drags while Snap is on and Alt is not held.
+- `onEditPreview(edits)` reports each new proposal during a drag, then `null` after the
+  commit callback or on cancel. Do not write previews to the data source.
+- `getGridLines(range)` returns `{ time, major? }[]` to replace the vertical grid lines,
+  for example with bars and beats. Lines closer than 6px are reduced to major lines and
+  then thinned out. The ruler keeps showing time.
+
+`examples/react-vite/multi-select.html` combines multi-selection with these options.
 
 ### Host row and key selection
 
@@ -347,6 +441,10 @@ heading stays `TRACKS`). Keys that take an argument are functions, for example
 `` selectTarget: rowLabel => `${rowLabel} を選択` ``. Composed tooltips keep their
 `·` and `:` separators, and toolbar tooltips still append the active preset's
 shortcut key.
+
+`TIMELINE_EDITOR_LABELS_JA` is a complete Japanese set:
+`<TimelineEditor labels={TIMELINE_EDITOR_LABELS_JA} />`. Spread it to change
+individual strings.
 
 | Area | Keys |
 | --- | --- |
@@ -430,7 +528,18 @@ Loop OFF hides the loop lane and interval overlay without changing the saved int
 
 ### Playback auto scroll
 
-Enable **Auto scroll** in settings to keep the playhead visible during playback. When it leaves the visible time range, the view advances with the playhead near its left side; loop wrap follows back to the start. Zoom and vertical scroll are preserved. Paused seeks do not move the view. The default is off.
+Enable **Auto scroll** in settings to keep the playhead visible during playback. When it leaves the visible time range, the view advances with the playhead near its left side; loop wrap follows back to the start. Zoom and vertical scroll are preserved. The default is off.
+
+A jump brings the playhead back into view whether or not auto scroll is on: skip, frame step, typed time, shortcuts and seeks made by the host through the controller. If the new time is outside the view, it is placed 20% from the left edge; zoom and vertical scroll are preserved. Scrubbing, the initial time, and loop wraps with auto scroll off do not move the view.
+
+To show any other time, use the handle: `handleRef.current?.revealTime(seconds)` scrolls the same way when that time is not visible.
+
+```tsx
+const handleRef = useRef<TimelineEditorHandle>(null);
+<TimelineEditor handleRef={handleRef} dataSource={dataSource} />
+```
+
+During playback, a clock sample less than 0.25 seconds behind the drawn playhead holds it until the clock catches up. Larger differences are applied at once.
 
 Hosts can initialize `initialViewState.autoScroll`; changes are reported through `onViewStateChange` with other view preferences. The demo persists the choice. Browsing limits still follow `allowViewOutsideRange`, and playback range/data remain host-owned.
 
@@ -439,6 +548,17 @@ Hosts can initialize `initialViewState.autoScroll`; changes are reported through
 The standalone demo enables transport and view shortcuts across the document, so playback and frame stepping work on initial load and with the preview focused. Playback toolbar buttons also allow these shortcuts; Enter still activates the focused button. Numeric/text inputs, settings, inspectors, editable content and host controls keep their own keyboard behavior. Editing shortcuts (delete, undo, clip nudges) remain local to the timeline.
 
 The reusable component defaults to `shortcutScope="editor"`. A single-editor host can opt into `shortcutScope="document"`; it does not steal focus or forward keys to another DOM element. Already-handled and IME composition events are ignored, and focused timeline instances handle their own keys. Hosts with multiple editors should keep editor scope or enable document scope only on the active editor.
+
+`shortcuts` adds host keys in the same scope. They take precedence over built-in keys:
+
+```tsx
+<TimelineEditor shortcutScope="document" shortcuts={[{ key: "Ctrl+S", run: save }, { key: "[", run: setIn }]} />
+```
+
+Keys are written as in the presets: `Ctrl`, `Alt` and `Shift`, then `Space`, `Left` or the
+typed character. They also work while a button has focus, except Space and Enter. They do
+not run in text inputs, menus or dialogs, or during IME composition. On a range slider,
+arrows, Home, End and Page Up/Down stay with the slider, and Space still toggles playback.
 
 ### Demo reset controls
 

@@ -10,10 +10,25 @@ export const keyboardPresets: Record<TimelineKeyboardPreset, { label: string; ke
 export function normalizeKeyboardPreset(value: unknown): TimelineKeyboardPreset {
   return value === "ue" || value === "unity" || value === "maya" ? value : "default";
 }
-export function keyboardAction(preset: TimelineKeyboardPreset, event: { key: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): Action | undefined {
-  if (event.metaKey) return;
+type KeyInput = { key: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean };
+function keyboardChord(event: KeyInput): string {
   const key = event.key === " " ? "Space" : event.key.replace(/^Arrow/, "");
-  const chord = `${event.ctrlKey ? "Ctrl+" : ""}${event.altKey ? "Alt+" : ""}${event.shiftKey ? "Shift+" : ""}${key}`.toLowerCase();
+  return `${event.ctrlKey ? "Ctrl+" : ""}${event.altKey ? "Alt+" : ""}${event.shiftKey ? "Shift+" : ""}${key}`.toLowerCase();
+}
+/** Compare a host binding such as "Ctrl+S"; the order of its modifiers does not matter. */
+export function matchesKeyboardBinding(binding: string, event: KeyInput): boolean {
+  if (event.metaKey) return false;
+  let key = binding.toLowerCase();
+  const modifiers = new Set<string>();
+  for (let match = /^(ctrl|alt|shift)\+(?=.)/.exec(key); match; match = /^(ctrl|alt|shift)\+(?=.)/.exec(key)) {
+    modifiers.add(match[1]);
+    key = key.slice(match[0].length);
+  }
+  return `${["ctrl", "alt", "shift"].filter(name => modifiers.has(name)).map(name => `${name}+`).join("")}${key}` === keyboardChord(event);
+}
+export function keyboardAction(preset: TimelineKeyboardPreset, event: KeyInput): Action | undefined {
+  if (event.metaKey) return;
+  const chord = keyboardChord(event);
   return (Object.entries(keyboardPresets[preset].keys) as [Action, string][]).find(([, binding]) => binding.toLowerCase() === chord)?.[0];
 }
 

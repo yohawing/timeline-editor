@@ -21,6 +21,10 @@
     "./audio": {
       "types": "./dist/types/audio/index.d.ts",
       "import": "./dist/audio.js"
+    },
+    "./media": {
+      "types": "./dist/types/media/index.d.ts",
+      "import": "./dist/media.js"
     }
   },
   "main": "./dist/index.js",

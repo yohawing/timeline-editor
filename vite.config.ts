@@ -9,6 +9,7 @@ export default defineConfig({
         index: "src/index.ts",
         core: "src/core/index.ts",
         audio: "src/audio/index.ts",
+        media: "src/media/index.ts",
       },
       formats: ["es"],
       cssFileName: "timeline",

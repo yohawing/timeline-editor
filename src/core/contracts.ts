@@ -84,6 +84,8 @@ export interface TimelineClip extends TimelineItemBase {
   /** Full source length in seconds (also the cycle length when looping). */
   sourceDuration?: number;
   loop?: boolean;
+  /** Vertical slot within the row, for example to show overlapping clips. Invalid values fill the row. */
+  lane?: { index: number; count: number };
 }
 
 export interface TimelineCue extends TimelineItemBase {

@@ -61,6 +61,15 @@ export function clampScrollLeft(scrollLeft: number, durationSeconds: number, pix
 }
 
 /**
+ * `scrollLeft` that brings content position `x` back into view, 20% from the
+ * left edge, or `null` when it is already visible. The caller clamps it.
+ */
+export function scrollLeftToReveal(x: number, scrollLeft: number, viewportWidth: number): number | null {
+  if (!Number.isFinite(x) || !(viewportWidth > 0) || (x >= scrollLeft && x <= scrollLeft + viewportWidth)) return null;
+  return x - viewportWidth * 0.2;
+}
+
+/**
  * Scales the zoom by `factor` (>1 zooms in) while keeping the time under
  * `anchorX` (pixels from the viewport's left edge) at the same screen
  * position. Result is clamped on both axes.

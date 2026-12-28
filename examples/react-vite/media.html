@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Media element playback fixture</title>
+<style>
+body { margin: 0; background: #111; }
+#root { height: 420px; }
+</style>
+<div id="root"></div>
+<audio id="media" controls></audio>
+<script type="module">
+// Plays a generated two second tone through the media controller; `window.fixture` lets tests drive and record it.
+import { createElement as h } from "react";
+import { createRoot } from "react-dom/client";
+import { TimelineEditor } from "@yohawing/timeline-editor";
+import { createFixtureTimelineDataSource, projectTimelinePlaybackTime } from "@yohawing/timeline-editor/core";
+import { createMediaPlaybackController } from "@yohawing/timeline-editor/media";
+import "@yohawing/timeline-editor/styles.css";
+
+function createToneWav(seconds, sampleRate = 8000) {
+  const count = seconds * sampleRate;
+  const view = new DataView(new ArrayBuffer(44 + count * 2));
+  const ascii = (offset, text) => [...text].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
+  ascii(0, "RIFF"); view.setUint32(4, 36 + count * 2, true); ascii(8, "WAVEfmt "); view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true); ascii(36, "data"); view.setUint32(40, count * 2, true);
+  for (let index = 0; index < count; index++) view.setInt16(44 + index * 2, Math.sin(index / sampleRate * 440 * 2 * Math.PI) * 3000, true);
+  return new Blob([view.buffer], { type: "audio/wav" });
+}
+
+const media = document.getElementById("media");
+const controller = createMediaPlaybackController(media);
+const samples = [];
+const record = () => {
+  const snapshot = controller.getSnapshot();
+  samples.push({ at: performance.now(), media: media.currentTime, projected: projectTimelinePlaybackTime(snapshot), playing: snapshot.playing, sampled: snapshot.sampledAtUnixMs !== undefined });
+  requestAnimationFrame(record);
+};
+window.fixture = { media, controller, samples };
+media.src = URL.createObjectURL(createToneWav(2));
+createRoot(document.getElementById("root")).render(h(TimelineEditor, { dataSource: createFixtureTimelineDataSource(), playbackController: controller, frameRate: 30 }));
+record();
+</script></html>
