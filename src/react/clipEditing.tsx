@@ -90,6 +90,8 @@ export function useClipEditing({ editing, neutral = false, labels, dataSource, v
     }
     return undefined;
   };
+  const moved = (clip: TimelineClip, rowId: RowId, start: number): TimelineItemEdit =>
+    ({ item: clip, mode: "move", next: { ...clip, rowId, range: { start, end: start + clip.range.end - clip.range.start } } });
   const resized = (clip: TimelineClip, mode: "resize-start" | "resize-end", next: TimeRange): TimelineItemEdit => ({ item: clip, mode, next: { ...clip, range: next } });
   const rowAt = (clientY: number) => {
     const element = viewport.current;
@@ -117,7 +119,11 @@ export function useClipEditing({ editing, neutral = false, labels, dataSource, v
     else if (event.key === "Delete" || event.key === "Backspace") editing.onDelete();
     else if (modifier && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       const clip = selectedClip();
-      if (clip && canMoveEditableClip(editing, clip)) editing.onMoveClip(clip.id, clip.rowId, moveStart(clip.range.start + (event.key === "ArrowLeft" ? -1 : 1) / fps));
+      if (clip && canMoveEditableClip(editing, clip)) {
+        const start = moveStart(clip.range.start + (event.key === "ArrowLeft" ? -1 : 1) / fps);
+        editing.onMoveClip(clip.id, clip.rowId, start);
+        session?.nudge(moved(clip, clip.rowId, start));
+      }
     } else handled = false;
     if (handled) { event.preventDefault(); event.stopPropagation(); }
     return handled;
@@ -142,9 +148,9 @@ export function useClipEditing({ editing, neutral = false, labels, dataSource, v
   };
   const renderClip = (clip: TimelineClip, rowIndex: number) => {
     if (!editing?.canEditClip(clip)) return null;
-    const moved = drag.current?.id === clip.id ? preview : null;
-    const rolled = !moved && preview?.roll?.id === clip.id ? preview.roll : null;
-    const moving = moved ?? (rolled && { ...rolled, rowId: clip.rowId });
+    const dragged = drag.current?.id === clip.id ? preview : null;
+    const rolled = !dragged && preview?.roll?.id === clip.id ? preview.roll : null;
+    const moving = dragged ?? (rolled && { ...rolled, rowId: clip.rowId });
     const selected = isSelected?.(clip, editing.selectedClipId === clip.id) ?? editing.selectedClipId === clip.id;
     const isFixed = editing.getClipOperations?.(clip).move === false;
     const hasHandle = (edge: "start" | "end") => canResize(clip, edge) && Boolean(editing.onResizeClip || rollPair(clip, edge));
@@ -219,7 +225,8 @@ export function useClipEditing({ editing, neutral = false, labels, dataSource, v
             const own = left.id === clip.id ? ranges.left : ranges.right;
             const other = left.id === clip.id ? { id: right.id, ...ranges.right } : { id: left.id, ...ranges.left };
             set({ rowId: clip.rowId, ...own, label: formatTime(time), roll: other });
-            session?.report([resized(left, "resize-end", ranges.left), resized(right, "resize-start", ranges.right)]);
+            const edits = [resized(left, "resize-end", ranges.left), resized(right, "resize-start", ranges.right)];
+            session?.report(edits, edits[left.id === clip.id ? 0 : 1]);
             return;
           }
           const start = current.mode === "start" ? Math.max(minStart(clip), Math.min(clip.range.end - 1 / fps, edge)) : clip.range.start;
@@ -233,7 +240,7 @@ export function useClipEditing({ editing, neutral = false, labels, dataSource, v
         const row = rowAt(event.clientY);
         const rowId = row && (editing.canMoveClip?.(clip, row.id) ?? row.id === clip.rowId) ? row.id : current.rowId;
         set({ rowId, start: next, label: `${formatTime(next)}` });
-        session?.report([{ item: clip, mode: "move", next: { ...clip, rowId, range: { start: next, end: next + clip.range.end - clip.range.start } } }]);
+        session?.report([moved(clip, rowId, next)]);
       }}
       onPointerUp={(event) => {
         if (drag.current?.pointer !== event.pointerId) return;

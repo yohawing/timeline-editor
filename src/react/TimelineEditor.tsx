@@ -358,6 +358,15 @@ export interface TimelineHostEditing {
  */
 export type TimelineSnapTime = (time: number, context: { item: TimelineItem; mode: TimelineEditMode }) => number | null;
 
+/** A position the user moved to while the transport is stopped. */
+export interface TimelineScrubEvent {
+  /** The playhead, or the start of the edited item (its end while that edge is resized). */
+  time: number;
+  /** The edited item as it was before the edit; the last pressed one of a group. Absent for playhead moves. */
+  item?: TimelineItem;
+  mode?: TimelineEditMode;
+}
+
 /** Imperative view commands, reached through `handleRef`. */
 export interface TimelineEditorHandle {
   /** Scroll horizontally to `time` if it is outside the view; zoom and vertical scroll are kept. */
@@ -410,6 +419,12 @@ export interface TimelineEditorProps {
   snapTime?: TimelineSnapTime;
   /** Proposed values while an item drag changes them, then `null` once it commits or is cancelled. */
   onEditPreview?: (edits: readonly TimelineItemEdit[] | null) => void;
+  /**
+   * A new position worth previewing, for example with a short sound: playhead drags,
+   * clicks and steps, item drags and keyboard moves. Not called during playback.
+   * The editor itself never plays audio.
+   */
+  onScrub?: (event: TimelineScrubEvent) => void;
   /** Replace the vertical grid lines of the track area. The ruler keeps showing time. */
   getGridLines?: (range: TimeRange) => readonly TimelineGridLine[];
   /** Host key bindings. They take precedence over built-in keys and follow `shortcutScope`. */
@@ -833,6 +848,7 @@ export function TimelineEditor({
   itemSelection,
   snapTime,
   onEditPreview,
+  onScrub,
   getGridLines,
   shortcuts,
   onRenameRow,
@@ -875,7 +891,6 @@ export function TimelineEditor({
   };
   const editDrag = useRef<{ pointer: number; x: number; item: TimelineItem; mode: TimelineEditMode; revision: number; source: TimelineDataSource; preview?: TimelineItemEdit } | null>(null);
   const [editPreview, setEditPreview] = useState<TimelineItemEdit | null>(null);
-  const editSession = useEditSession(onEditPreview);
   const fps = normalizeFrameRate(frameRate);
   const revision = useSyncExternalStore(
     useCallback((listener) => dataSource.subscribe(listener), [dataSource]),
@@ -933,6 +948,12 @@ export function TimelineEditor({
     readRenderedPlaybackSnapshot,
   );
   const latestPlaybackSnapshot = readPlaybackSnapshot;
+  const onScrubRef = useRef(onScrub);
+  useEffect(() => { onScrubRef.current = onScrub; });
+  const reportScrub = useCallback((event: TimelineScrubEvent) => {
+    if (!latestPlaybackSnapshot().playing) onScrubRef.current?.(event);
+  }, [latestPlaybackSnapshot]);
+  const editSession = useEditSession(onEditPreview, reportScrub);
   const dataRange = useMemo(() => safeRange(dataSource), [dataSource, revision]);
   const [viewExtent, setViewExtent] = useState<TimeRange | null>(() => isFiniteTimeRange(initialViewState?.viewExtent) && initialViewState!.viewExtent!.end > initialViewState!.viewExtent!.start ? initialViewState!.viewExtent! : null);
   const range = useMemo(() => allowViewOutsideRange ? ({ start: Math.min(dataRange.start, viewExtent?.start ?? dataRange.start), end: Math.max(dataRange.end, viewExtent?.end ?? dataRange.end) }) : dataRange, [dataRange, viewExtent, allowViewOutsideRange]);
@@ -1177,7 +1198,7 @@ export function TimelineEditor({
 
   useEffect(() => updatePlayhead(readPlayheadTime()), [time, readPlayheadTime, updatePlayhead]);
 
-  const seekFromClientX = useCallback((clientX: number, bypass = false) => {
+  const seekFromClientX = useCallback((clientX: number, bypass = false, isPress = false) => {
     const element = timelineViewportRef.current;
     if (!element) return;
     const next = resolveTimelineSeekTime(
@@ -1186,6 +1207,7 @@ export function TimelineEditor({
       snap && !bypass ? "frame-snap" : "unsnapped",
       fps,
     );
+    const isNew = isPress || next !== scrubPreviewRef.current;
     scrubPreviewRef.current = next;
     updatePlayhead(next);
     // Live scrub: every pointer sample seeks the controller so the host
@@ -1195,6 +1217,8 @@ export function TimelineEditor({
     if (playbackController && playbackSnapshot.available) {
       dispatchSafely(playbackController, { type: "seek", time: next, target: commandTarget }, onDiagnostic);
     }
+    // The drag itself paused the transport, even if the host has not reported that yet.
+    if (isNew && (!playbackController || playbackSnapshot.available)) onScrubRef.current?.({ time: next });
   }, [commandTarget, snap, fps, onDiagnostic, pixelsPerSecond, playbackController, playbackSnapshot.available, range.start, playbackRange, updatePlayhead]);
 
   const hitItem = useCallback((clientX: number, clientY: number) => {
@@ -1330,7 +1354,7 @@ export function TimelineEditor({
     if (scrubWasPlayingRef.current && playbackController) {
       dispatchSafely(playbackController, { type: "pause", target: commandTarget }, onDiagnostic);
     }
-    seekFromClientX(event.clientX, event.altKey);
+    seekFromClientX(event.clientX, event.altKey, true);
   }, [commandTarget, onDiagnostic, playbackController, playbackSnapshot.available, playbackSnapshot.playing, seekFromClientX, readTime, itemEditing, hitItem, dataSource, pixelsPerSecond, range.start, revision, onSelectKey, hitKey]);
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1394,11 +1418,13 @@ export function TimelineEditor({
       // Also find a playhead that was already there but scrolled out of view.
       const latest = latestPlaybackSnapshot();
       if (!latest.playing && latest.time === clamped) revealPlayheadRef.current(clamped);
+      reportScrub({ time: clamped });
     } else if (!playbackController) {
       setLocalTime(clamped);
       revealPlayheadRef.current(clamped);
+      reportScrub({ time: clamped });
     }
-  }, [commandTarget, fps, latestPlaybackSnapshot, onDiagnostic, playbackController, playbackSnapshot.available, playbackRange]);
+  }, [commandTarget, fps, latestPlaybackSnapshot, onDiagnostic, playbackController, playbackSnapshot.available, playbackRange, reportScrub]);
 
   const stepFrame = useCallback((direction: -1 | 1) => {
     const stepped = resolveTimelineSeekTime(readTime() + direction / fps, playbackRange, "frame-snap", fps);

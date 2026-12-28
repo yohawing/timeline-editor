@@ -69,7 +69,7 @@ export function EventCue({ cue, neutral = false, labels, editing, rowIndex, rowH
       else if (!event.ctrlKey && !event.metaKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         event.preventDefault(); event.stopPropagation();
         const next = Math.max(range.start, Math.min(latestTime, cue.time + (event.key === "ArrowLeft" ? -1 : 1) / fps));
-        if (next !== cue.time) editing.onMove(cue.id, next);
+        if (next !== cue.time) { editing.onMove(cue.id, next); session?.nudge({ item: cue, mode: "move", next: { ...cue, time: next } }); }
       }
     }}>
     {editing.showLabels && <span className="timeline-editor__event-cue-label" aria-hidden="true" style={{ left: x - hitLeft }}>{cue.label}</span>}
